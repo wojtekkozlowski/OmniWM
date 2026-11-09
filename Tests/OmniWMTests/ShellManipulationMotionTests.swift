@@ -52,13 +52,16 @@ final class ShellManipulationMotionTests: XCTestCase {
         let retargeted = try XCTUnwrap(motion.retargeted(at: time, to: CGRect(x: 40, y: 200, width: 360, height: 270)))
         XCTAssertEqual(retargeted.begin, time)
         XCTAssertNotEqual(retargeted.duration, motion.duration)
-        assertEqual(retargeted.rect(at: time), motion.rect(at: time), accuracy: 1e-9)
+        assertEqual(
+            retargeted.rect(at: time), motion.rect(at: time),
+            accuracy: CGFloat.rounding(operations: 2, at: retargeted.target.minY)
+        )
         let before = motion.velocity(at: time)
         let after = retargeted.velocity(at: time)
         XCTAssertNotEqual(before, .zero)
-        XCTAssertEqual(after.x, before.x, accuracy: 1e-9)
-        XCTAssertEqual(after.y, before.y, accuracy: 1e-9)
-        XCTAssertEqual(after.width, before.width, accuracy: 1e-9)
+        XCTAssertEqual(after.x, before.x)
+        XCTAssertEqual(after.y, before.y)
+        XCTAssertEqual(after.width, before.width)
     }
 
     func testWrapperDescribesTheSameAbsoluteRectForEveryLayout() throws {
@@ -91,7 +94,10 @@ final class ShellManipulationMotionTests: XCTestCase {
                     width: layout.width * scale,
                     height: layout.height * scale
                 )
-                assertEqual(rendered, motion.rect(at: time), accuracy: 1e-9, "\(layout) \(time)")
+                assertEqual(
+                    rendered, motion.rect(at: time),
+                    accuracy: CGFloat.rounding(operations: 23, at: motion.start.width), "\(layout) \(time)"
+                )
             }
         }
     }
@@ -127,7 +133,8 @@ final class ShellManipulationMotionTests: XCTestCase {
             rect.minX - target.minX, rect.minY - target.minY, rect.width - target.width, rect.height - target.height
         ]
         let speeds = [velocity.x, velocity.y, velocity.width, velocity.width * target.height / target.width]
-        return residuals.allSatisfy { abs($0) < 0.25 } && speeds.allSatisfy { abs($0) < 1 }
+        return residuals.allSatisfy { abs($0) < ShellManipulationMotion.residualLimit }
+            && speeds.allSatisfy { abs($0) < ShellManipulationMotion.speedLimit }
     }
 
     func testVelocityAwareDurationSettlesAFastReleaseRetargetedHome() throws {
@@ -138,15 +145,19 @@ final class ShellManipulationMotionTests: XCTestCase {
                 let end = settle.begin + settle.duration
                 let rect = settle.rect(at: end)
                 let label = "\(spring.damping) \(distance)"
-                XCTAssertEqual(settle.velocity(at: settle.begin).x, 800, accuracy: 1e-9, label)
-                XCTAssertLessThan(abs(rect.minX - home.minX), 0.25, label)
-                XCTAssertLessThan(abs(rect.minY - home.minY), 0.25, label)
-                XCTAssertLessThan(abs(rect.width - home.width), 0.25, label)
-                XCTAssertLessThan(abs(rect.height - home.height), 0.25, label)
+                XCTAssertEqual(settle.velocity(at: settle.begin).x, 800, label)
+                XCTAssertLessThan(abs(rect.minX - home.minX), ShellManipulationMotion.residualLimit, label)
+                XCTAssertLessThan(abs(rect.minY - home.minY), ShellManipulationMotion.residualLimit, label)
+                XCTAssertLessThan(abs(rect.width - home.width), ShellManipulationMotion.residualLimit, label)
+                XCTAssertLessThan(abs(rect.height - home.height), ShellManipulationMotion.residualLimit, label)
                 let velocity = settle.velocity(at: end)
-                XCTAssertLessThan(abs(velocity.x), 1, label)
-                XCTAssertLessThan(abs(velocity.y), 1, label)
-                XCTAssertLessThan(abs(velocity.width) * max(1, home.height / home.width), 1, label)
+                XCTAssertLessThan(abs(velocity.x), ShellManipulationMotion.speedLimit, label)
+                XCTAssertLessThan(abs(velocity.y), ShellManipulationMotion.speedLimit, label)
+                XCTAssertLessThan(
+                    abs(velocity.width) * max(1, home.height / home.width),
+                    ShellManipulationMotion.speedLimit,
+                    label
+                )
                 XCTAssertTrue(settle.settled(at: end), label)
                 XCTAssertFalse(settle.settled(at: end - 0.001), label)
                 XCTAssertNil(
@@ -175,9 +186,15 @@ final class ShellManipulationMotionTests: XCTestCase {
             }
         }
         let settle = try releasedHome(by: -99, spring: desk())
-        let presented = (0 ... 8000).map { settle.rect(at: settle.begin + Double($0) * 0.0001) }
-        XCTAssertEqual(presented.map(\.minX).min() ?? 0, settle.trajectoryBounds.minX, accuracy: 0.001)
-        XCTAssertEqual(presented.map(\.maxX).max() ?? 0, settle.trajectoryBounds.maxX, accuracy: 0.001)
+        let step = 0.0001
+        let presented = (0 ... 8000).map { settle.rect(at: settle.begin + Double($0) * step) }
+        let sagitta = { (reach: Double) in
+            settle.spring.stiffness * abs(reach) * (1 + settle.spring.damping * step) * step * step / 8
+        }
+        let low = presented.map(\.minX).min() ?? 0
+        let high = presented.map(\.maxX).max() ?? 0
+        XCTAssertEqual(low, settle.trajectoryBounds.minX, accuracy: sagitta(low - settle.target.minX))
+        XCTAssertEqual(high, settle.trajectoryBounds.maxX, accuracy: sagitta(high - settle.target.maxX))
         XCTAssertLessThan(settle.trajectoryBounds.minX, settle.target.minX - 1)
         XCTAssertGreaterThan(settle.trajectoryBounds.maxX, settle.start.maxX + 1)
     }
@@ -206,8 +223,8 @@ final class ShellManipulationMotionTests: XCTestCase {
         for (segment, end) in [(motion, 2.05), (retargeted, retargeted.begin + retargeted.duration)] {
             for time in samples(segment) where time <= end {
                 let corner = ShellManipulationGeometry.content(of: segment.rect(at: time), recipe: recipe).origin
-                XCTAssertEqual(corner.x, pivot.x, accuracy: 1e-9, "\(time)")
-                XCTAssertEqual(corner.y, pivot.y, accuracy: 1e-9, "\(time)")
+                XCTAssertEqual(corner.x, pivot.x, accuracy: CGFloat.rounding(operations: 6, at: pivot.x), "\(time)")
+                XCTAssertEqual(corner.y, pivot.y, "\(time)")
             }
         }
     }

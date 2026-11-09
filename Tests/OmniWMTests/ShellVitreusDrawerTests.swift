@@ -23,7 +23,10 @@ final class ShellVitreusDrawerTests: XCTestCase {
         let scene: ShellLayerScene
     }
 
-    func fixture(animations: Bool = false, display: UInt32 = 95100) throws -> Fixture {
+    func fixture(
+        animations: Bool = false, display: UInt32 = 95100,
+        renderBudget: UInt64 = ShellRenderTestBudget.ordinaryRender
+    ) throws -> Fixture {
         let shell = try VitreusFixture.shell()
         addTeardownBlock { VitreusFixture.remove(shell) }
         let source = try VitreusFixture.source(shell)
@@ -48,7 +51,7 @@ final class ShellVitreusDrawerTests: XCTestCase {
             name: "vitreus-drawer", source: main, modules: modules, chunk: source.chunk,
             resources: VitreusFixture.resources(shell, animations: animations),
             fonts: ShellFontLibrary.shared.fonts(in: source.fontFolders), memoryLimit: ShellWidgetPackage.memoryLimit,
-            moduleLimit: source.moduleLimit
+            moduleLimit: source.moduleLimit, renderBudget: renderBudget
         )
         let clock = Clock()
         widget.surface.clock = { clock.time }
@@ -145,27 +148,36 @@ extension ShellVitreusDrawerTests {
         let frame = try VitreusFixture.frame(fixture.widget, key: "drawer")
         for stop in recipe.stops {
             let progress = stop.at, clamped = min(1, progress)
-            XCTAssertEqual(stop.scale, min(1, 1.6 * progress) + 0.6 * max(0, progress - 1), accuracy: 0.00001)
-            XCTAssertEqual(stop.width, 1 - 0.07 * 4 * clamped * (1 - clamped), accuracy: 0.00001)
-            XCTAssertEqual(stop.round, min(1, max(0, 1.6 * progress - 0.1)), accuracy: 0.00001)
+            XCTAssertEqual(Float(stop.scale), Float(min(1, 1.6 * progress) + 0.6 * max(0, progress - 1)))
+            XCTAssertEqual(Float(stop.width), Float(1 - 0.07 * 4 * clamped * (1 - clamped)))
+            XCTAssertEqual(Float(stop.round), Float(min(1, max(0, 1.6 * progress - 0.1))))
         }
-        XCTAssertEqual(frame.width, 450 * 1.5525, accuracy: 0.001)
-        XCTAssertEqual(frame.height, 20 * 1.35 + 373 * 1.5525, accuracy: 0.001)
+        XCTAssertEqual(frame.width, 450 * 1.5525)
+        XCTAssertEqual(frame.height, floatStored(20 * 1.35 + 373 * 1.5525))
         let landing = recipe.impulses.filter(\.rising)
         XCTAssertEqual(landing.count, 2)
         XCTAssertTrue(landing.allSatisfy { $0.time == 0.97 && $0.kind == .at })
         XCTAssertEqual(landing.map(\.velocity), [220, -260])
         XCTAssertEqual(landing.map(\.pivot), [.anchor, .centre])
-        XCTAssertEqual(landing[0].spring.parameters.stiffness, 260, accuracy: 0.01)
-        XCTAssertEqual(landing[0].spring.parameters.damping, 32, accuracy: 0.01)
-        XCTAssertEqual(landing[1].spring.parameters.stiffness, 420, accuracy: 0.01)
+        let hang = 2 * Double.pi / recipeStored(2 * Double.pi / 260.0.squareRoot())
+        let splash = 2 * Double.pi / recipeStored(2 * Double.pi / 420.0.squareRoot())
+        XCTAssertEqual(landing[0].spring.parameters.stiffness, hang * hang)
+        XCTAssertEqual(
+            landing[0].spring.parameters.damping,
+            2 * (1 - recipeStored(1 - 32 / (2 * 260.0.squareRoot()))) * hang
+        )
+        XCTAssertEqual(landing[1].spring.parameters.stiffness, splash * splash)
         let close = try XCTUnwrap(recipe.impulses.first { !$0.rising })
         XCTAssertEqual(close.time, 0.08)
         XCTAssertEqual(close.velocity, 90)
         XCTAssertEqual(recipe.impulses.filter { $0.phase == .close }.map(\.velocity), [90])
         let entry = try track(fixture)
         let first = try XCTUnwrap(entry.plan?.crossings(at: 0.97, rising: true).first)
-        XCTAssertEqual(first - entry.begin, 0.230, accuracy: 0.005)
+        XCTAssertEqual(
+            first - entry.begin,
+            ShellRevealTests.vitreusLanding,
+            accuracy: ShellRevealTests.acceptedTimingGap
+        )
         XCTAssertFalse(entry.impulses.contains { $0.velocity == 90 })
     }
 
@@ -173,7 +185,7 @@ extension ShellVitreusDrawerTests {
         let fixture = try fixture()
         trigger(fixture, "drawer-calendar")
         let recipe = try morph(fixture, "drawer-clip")
-        XCTAssertEqual(recipe.stops.first?.dy ?? 0, -125 * 1.5525, accuracy: 0.001)
+        XCTAssertEqual(recipe.stops.first?.dy ?? 0, -125 * 1.5525)
         XCTAssertEqual(recipe.stops.first?.scale, 0.05)
         XCTAssertEqual(recipe.stop(at: 1).dy, 0)
         let names = [
@@ -194,10 +206,18 @@ extension ShellVitreusDrawerTests {
                 dx: -content.minX,
                 dy: -content.minY
             )
-            XCTAssertEqual(actual.minX, rect.minX * 1.5525, accuracy: 0.001)
-            XCTAssertEqual(actual.minY, rect.minY * 1.5525, accuracy: 0.001)
-            XCTAssertEqual(actual.width, rect.width * 1.5525, accuracy: 0.001)
-            XCTAssertEqual(actual.height, rect.height * 1.5525, accuracy: 0.001)
+            XCTAssertEqual(
+                actual.minX,
+                rect.minX * 1.5525,
+                accuracy: CGFloat.floatRounding(operations: 10, at: actual.minX + content.minX)
+            )
+            XCTAssertEqual(
+                actual.minY,
+                rect.minY * 1.5525,
+                accuracy: CGFloat.floatRounding(operations: 10, at: actual.minY + content.minY)
+            )
+            XCTAssertEqual(actual.width, floatStored(rect.width * 1.5525))
+            XCTAssertEqual(actual.height, floatStored(rect.height * 1.5525))
         }
         XCTAssertTrue(fixture.widget.strings().contains("October 2026"))
         XCTAssertTrue(fixture.widget.strings().contains("Call mom"))
@@ -208,7 +228,7 @@ extension ShellVitreusDrawerTests {
             let paint = fixture.widget.surface.layout.core.paint(of: try handle(fixture, name))
             let presence = try XCTUnwrap(ShellPresenceRecipe(fixture.widget.text.string(paint.appear)))
             XCTAssertEqual(presence.delay, delay)
-            XCTAssertEqual(presence.offset.y, 12 * 1.5525, accuracy: 0.001)
+            XCTAssertEqual(presence.offset.y, 12 * 1.5525)
             XCTAssertNotEqual(paint.exit, 0)
         }
     }
@@ -258,7 +278,7 @@ extension ShellVitreusDrawerTests {
         XCTAssertFalse(try morph(fixture, "drawer").impulses.contains(where: \.rising))
         XCTAssertTrue(try morph(fixture, "drawer-clip").stops.allSatisfy { $0.dy == 0 })
         let entry = try track(fixture)
-        XCTAssertEqual(entry.plan?.progress ?? -1, 1, accuracy: 0.002)
+        XCTAssertEqual(entry.plan?.progress ?? -1, 1)
         XCTAssertFalse(entry.impulses.contains { $0.velocity == 90 })
         trigger(fixture, "drawer-close")
         let retired = try ShellLayerScene.engineQueue.sync {
@@ -398,18 +418,19 @@ extension ShellVitreusDrawerTests {
         let pixels = try ShellLayerScene.engineQueue.sync {
             let part = try XCTUnwrap(body.lockstepLayers(entry.base.target.slot).first)
             let animation = try XCTUnwrap(part.animation(forKey: "omni.glass.bounds"))
-            XCTAssertEqual(animation.beginTime, entry.begin, accuracy: 1e-9)
-            XCTAssertEqual(animation.duration, entry.duration, accuracy: 1e-9)
+            XCTAssertEqual(animation.beginTime, entry.begin)
+            XCTAssertEqual(animation.duration, entry.duration)
             return try renderer.render(paused: fixture.clock.time)
         }
         let cropped = crop(pixels, width: Int(size.width))
         try export(cropped, name: "vitreus-calendar-84ms")
         let actual = try bounds(cropped, width: 800).offsetBy(dx: 560, dy: 0)
         let expected = pill.union(entry.shape(at: entry.begin + 0.084).rect)
-        XCTAssertEqual(actual.minX, expected.minX, accuracy: 1)
-        XCTAssertEqual(actual.minY, expected.minY, accuracy: 1)
-        XCTAssertEqual(actual.maxX, expected.maxX, accuracy: 1)
-        XCTAssertEqual(actual.maxY, expected.maxY, accuracy: 1)
+        let backingPixel: CGFloat = 1
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: backingPixel)
+        XCTAssertEqual(actual.minY, expected.minY)
+        XCTAssertEqual(actual.maxX, expected.maxX, accuracy: backingPixel)
+        XCTAssertEqual(actual.maxY, expected.maxY, accuracy: backingPixel)
         advance(fixture, by: 2)
         try silhouette(fixture, body: body, slots: [content, opener], only: false)
         let open = try ShellLayerScene.engineQueue.sync { try renderer.render(paused: fixture.clock.time) }
@@ -426,7 +447,8 @@ extension ShellVitreusDrawerTests {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
-            guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+            guard body.nativeAvailable
+            else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
             for index in [0, 2, 3] { body.sdfLayers[index].isHidden = only }
             for slot in slots { fixture.scene.layers[slot]?.isHidden = only }
         }

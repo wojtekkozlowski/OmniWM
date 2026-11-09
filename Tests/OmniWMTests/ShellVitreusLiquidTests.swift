@@ -36,31 +36,29 @@ final class ShellVitreusLiquidTests: XCTestCase {
             XCTAssertFalse(frames.has(fixture, "desk-glass"))
             let target = try frames.frame(fixture, "desk")
             let du = 1.5525 * 0.8
-            XCTAssertEqual(target.width, 340 * du, accuracy: 0.001, edge)
+            XCTAssertEqual(target.width, floatStored(340 * du), edge)
             let source = try XCTUnwrap(morph(widget, "desk-shape").source)
             let thin = 10.8, strip = 62.1
             let right = edge == "right" ? strip : thin
-            XCTAssertEqual(target.maxX, 1920 - right, accuracy: 0.001, edge)
+            XCTAssertEqual(target.maxX, floatStored(1920 - right - 340 * du) + floatStored(340 * du), edge)
             XCTAssertEqual(source.target, VitreusFixture.key("desk"))
             XCTAssertEqual(source.edge, .right)
             XCTAssertFalse(source.contact)
-            XCTAssertEqual(source.from, right + 14 * du, accuracy: 0.001)
-            XCTAssertEqual(source.span, 50 * du, accuracy: 0.001)
+            XCTAssertEqual(source.from, right + 14 * du)
+            XCTAssertEqual(source.span, 50 * du)
             XCTAssertEqual(
                 try XCTUnwrap(source.adhere.left),
-                (edge == "left" ? strip : thin) + 14 * du,
-                accuracy: 0.001
+                (edge == "left" ? strip : thin) + 14 * du
             )
-            XCTAssertEqual(try XCTUnwrap(source.adhere.top), (edge == "ftop" ? strip : thin) + 14 * du, accuracy: 0.001)
+            XCTAssertEqual(try XCTUnwrap(source.adhere.top), (edge == "ftop" ? strip : thin) + 14 * du)
             XCTAssertEqual(
                 try XCTUnwrap(source.adhere.bottom),
-                (edge == "fbottom" ? strip : thin) + 14 * du,
-                accuracy: 0.001
+                (edge == "fbottom" ? strip : thin) + 14 * du
             )
             let grip = try frames.content(fixture, "grip")
             let recipe = try XCTUnwrap(ShellManipulationRecipe(widget.text.string(grip.gestureTrack)))
             XCTAssertEqual(recipe.inset.width, 0)
-            XCTAssertEqual(recipe.bounds.minX, edge == "left" ? strip : thin, accuracy: 0.001)
+            XCTAssertEqual(recipe.bounds.minX, edge == "left" ? strip : thin)
             XCTAssertFalse(widget.surface.containsShape(at: CGPoint(x: 960, y: 540)))
             XCTAssertFalse(widget.surface.islandRegions().contains { $0.contains(CGPoint(x: 960, y: 540)) })
         }
@@ -120,11 +118,7 @@ final class ShellVitreusLiquidTests: XCTestCase {
         let regions = surface.glassRegions(
             shape, clippedTo: body, in: surface.presentation, excluding: surface.degenerateRingBodies()
         )
-        ShellBoundSurfaceFixture.assertRect(
-            try XCTUnwrap(regions.first),
-            rendered.rect.intersection(body),
-            accuracy: 0.001
-        )
+        XCTAssertEqual(try XCTUnwrap(regions.first), rendered.rect.intersection(body))
         let centre = CGPoint(x: body.minX + rendered.rect.midX, y: body.minY + rendered.rect.midY)
         XCTAssertTrue(surface.containsShape(at: centre))
         XCTAssertFalse(surface.containsShape(at: CGPoint(x: 960, y: 540)))
@@ -143,16 +137,16 @@ final class ShellVitreusLiquidTests: XCTestCase {
         XCTAssertEqual(layout.core.content(of: plate).glassFollow, VitreusFixture.key("desk"))
         XCTAssertNil(try morph(widget, "desk-shape").source)
         let du = 1.5525 * 0.8
-        XCTAssertEqual(try frames.frame(fixture, "desk").width, 353 * du, accuracy: 0.001)
+        XCTAssertEqual(try frames.frame(fixture, "desk").width, floatStored(353 * du))
         let recipe = try XCTUnwrap(ShellGlassRecipe(widget.text.string(layout.core.content(of: glass).text)))
-        XCTAssertEqual(recipe.blend, 26 * 1.35, accuracy: 1e-6)
+        XCTAssertEqual(recipe.blend, 26 * 1.35)
         let source = try XCTUnwrap(morph(widget, "desk-bulge").source)
         XCTAssertEqual(source.target, VitreusFixture.key("desk"))
         XCTAssertEqual(source.edge, .right)
         XCTAssertTrue(source.contact)
-        XCTAssertEqual(source.from, 14 * du, accuracy: 0.001)
-        XCTAssertEqual(source.span, 50 * du, accuracy: 0.001)
-        XCTAssertEqual(try frames.frame(fixture, "desk-bulge").midX, 1920, accuracy: 0.001)
+        XCTAssertEqual(Float(source.from), Float(14 * du))
+        XCTAssertEqual(source.span, 50 * du)
+        XCTAssertEqual(try frames.frame(fixture, "desk-bulge").midX, 1920)
         for name in [
             "desk-bulge",
             "desk-ripple-break-top",
@@ -200,15 +194,11 @@ final class ShellVitreusLiquidTests: XCTestCase {
                 try XCTUnwrap(scene.shapeTracks.entries[slot], name).shape(at: .infinity)
             }.rect
         }
-        XCTAssertEqual(try settled("desk-bulge").width, 0.6, accuracy: 0.001)
+        XCTAssertEqual(try settled("desk-bulge").width, floatStored(60 * 1.35) * recipeStored(0.3 / 1.35 / 30))
         let home = try frames.frame(fixture, "desk")
         try VitreusFixture.drag(widget, key: "grip", by: CGVector(dx: -400, dy: 0))
         XCTAssertNil(widget.surface.manipulation)
-        ShellBoundSurfaceFixture.assertRect(
-            try frames.frame(fixture, "desk"),
-            home.offsetBy(dx: -400, dy: 0),
-            accuracy: 0.01
-        )
+        XCTAssertEqual(try frames.frame(fixture, "desk"), home.offsetBy(dx: -400, dy: 0))
         for name in [
             "desk-bulge",
             "desk-ripple-break-top",
@@ -222,7 +212,8 @@ final class ShellVitreusLiquidTests: XCTestCase {
         }
         let body = try VitreusFixture.body(widget)
         try ShellLayerScene.engineQueue.sync {
-            guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+            guard body.nativeAvailable
+            else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
         }
         let pixels = try VitreusFixture.pixels(widget, crop: CGRect(x: 1856, y: 360, width: 64, height: 360), scale: 2)
         let alpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }.max() ?? 0
@@ -272,17 +263,23 @@ final class ShellVitreusLiquidTests: XCTestCase {
         for event in widget.events.dropFirst(eventStart) { widget.invoke(event.action, event: event.event) }
         frames.show(fixture)
         let after = try frames.frame(fixture, "desk")
-        ShellBoundSurfaceFixture.assertRect(after, proposed, accuracy: 0.001)
+        for (value, target) in [
+            (after.minX, proposed.minX), (after.minY, proposed.minY), (after.width, proposed.width),
+            (after.height, proposed.height)
+        ] {
+            XCTAssertEqual(value, floatStored(target))
+        }
         let factor = after.width / before.width
         XCTAssertLessThan(factor, 1)
         let source = try XCTUnwrap(morph(widget, "desk-shape").source)
-        XCTAssertEqual(try XCTUnwrap(source.pads?.right), 6.5 * 1.5525 * 0.8 * factor, accuracy: 0.001)
-        XCTAssertEqual(source.from, 62.1 + 14 * 1.5525 * 0.8, accuracy: 0.001)
+        let pad = Double(6.5 * 1.5525 * 0.8 * factor)
+        XCTAssertEqual(try XCTUnwrap(source.pads?.right), pad, accuracy: Double.floatRounding(operations: 4, at: pad))
+        XCTAssertEqual(source.from, 62.1 + 14 * 1.5525 * 0.8)
         let plate = try VitreusFixture.element(widget, key: "desk-shape")
         XCTAssertEqual(
             CGFloat(widget.surface.layout.core.paint(of: plate).cornerRadius),
             35.1 * factor,
-            accuracy: 0.001
+            accuracy: CGFloat.floatRounding(operations: 3, at: 35.1 * factor)
         )
     }
 

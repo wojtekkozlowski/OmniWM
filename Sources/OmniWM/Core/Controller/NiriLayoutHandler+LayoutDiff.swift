@@ -34,10 +34,7 @@ extension NiriLayoutHandler {
                 )
             } == true
         let (frames, hiddenHandles) = calculateRelayoutFrames(
-            pass: pass,
-            state: state,
-            snapshot: snapshot,
-            isSettled: isSettled
+            pass: pass, state: state, snapshot: snapshot, isSettled: isSettled
         )
 
         var directives = relayoutAnimationDirectives(
@@ -45,7 +42,7 @@ extension NiriLayoutHandler {
             viewportNeedsRecalc: selection.viewportNeedsRecalc, arrival: arrival
         )
 
-        let diff = layoutDiff(
+        var diff = layoutDiff(
             windows: snapshot.windows,
             frames: frames,
             hiddenHandles: hiddenHandles,
@@ -58,7 +55,11 @@ extension NiriLayoutHandler {
                 settledContext: isSettled ? (snapshot.monitor, state) : nil
             )
         )
-        completeAnimationDirectives(&directives, pass: pass, state: state)
+        diff.edgeHiddenFrames = edgeHiddenFrames(engine: pass.engine, snapshot: snapshot)
+        diff.picturePreparation = picturePreparation(
+            engine: pass.engine, snapshot: snapshot, state: state, isSettled: isSettled
+        )
+        let hasPendingAnimationWork = completeAnimationDirectives(&directives, pass: pass, state: state)
         return WorkspaceLayoutPlan(
             workspaceId: pass.wsId,
             monitor: snapshot.monitor,
@@ -70,8 +71,16 @@ extension NiriLayoutHandler {
             ),
             diff: diff,
             animationDirectives: directives,
-            isActiveWorkspace: snapshot.isActiveWorkspace
+            isActiveWorkspace: snapshot.isActiveWorkspace,
+            isSlideInFlight: hasPendingAnimationWork
         )
+    }
+
+    func edgeHiddenFrames(engine: NiriLayoutEngine, snapshot: NiriWorkspaceSnapshot) -> [WindowToken: CGRect] {
+        engine.layoutPool.edgeHiddenFrames.filter { token, _ in
+            snapshot.windows.contains { $0.token == token && !$0.isNativeFullscreenSuspended }
+                && !snapshot.excludedTokens.contains(token)
+        }
     }
 
     func layoutDiff(
@@ -225,7 +234,8 @@ extension NiriLayoutHandler {
                 )
             },
             isSettled: isSettled,
-            excludedTokens: snapshot.excludedTokens
+            excludedTokens: snapshot.excludedTokens, edgePictures: snapshot.edgePictures,
+            recordsPresentationGeometry: true
         )
     }
 
@@ -283,7 +293,7 @@ extension NiriLayoutHandler {
         _ directives: inout [AnimationDirective],
         pass: NiriLayoutPass,
         state: ViewportState
-    ) {
+    ) -> Bool {
         let startsAnimation = directives.contains {
             if case .startNiriScroll = $0 { return true }
             return false
@@ -300,5 +310,6 @@ extension NiriLayoutHandler {
         if hasPendingAnimationWork, !startsAnimation, !hasRegisteredAnimation {
             directives.append(.startNiriScroll(workspaceId: pass.wsId))
         }
+        return hasPendingAnimationWork
     }
 }

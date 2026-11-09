@@ -7,7 +7,7 @@ import XCTest
 
 private extension ShellWidgetPackage {
     func componentPackageWidths(_ key: ShellBarKey) -> [Float] {
-        guard let script, let instance = script.instances[key] else { return [] }
+        guard let script, let instance = script.instances[.bar(key)] else { return [] }
         var length = 0
         guard let pointer = omni_instance_output(instance, OMNI_VIEW_BAR, &length) else { return [] }
         let bytes = UnsafeRawBufferPointer(start: pointer, count: length)
@@ -91,7 +91,7 @@ final class ShellComponentPackageTests: XCTestCase {
             modules: original.modules, moduleLimit: original.moduleLimit, components: original.components
         )
         await package.receive(.components(edited))
-        await fulfillment(of: [reloaded], timeout: 5)
+        await fulfillment(of: [reloaded], timeout: failureBound)
         await package.receive(.components(edited))
         XCTAssertEqual(reloads, 1)
         let requested = await package.reloadRequested

@@ -134,6 +134,7 @@ final class SettingsStore {
     }
 
     let statusBar = StatusBarSettings()
+    let statusMenu = StatusMenuSettings()
 
     let hiddenBar = HiddenBarSettings()
 
@@ -161,7 +162,10 @@ final class SettingsStore {
     }
 
     var launcher = LauncherConfiguration() {
-        didSet { scheduleSave() }
+        didSet {
+            if launcher.entries != oldValue.entries { reconcileDynamicHotkeys() }
+            scheduleSave()
+        }
     }
 
     let clipboard = ClipboardSettings()
@@ -237,7 +241,7 @@ final class SettingsStore {
         dwindle.onChange = { [weak self] in self?.scheduleSave() }
         gestures.onChange = { [weak self] in
             self?.notifyTrackpadAvailabilityIfChanged()
-            self?.scheduleSave()
+            self?.pointerSettingsDidChange()
         }
         workspaceBar.onChange = { [weak self] in self?.layoutConfigurationDidChange() }
         workspaceBar.onNotificationBadgesChange = { [weak self] in self?.scheduleSave() }
@@ -250,6 +254,7 @@ final class SettingsStore {
             self?.scheduleSave()
         }
         statusBar.onChange = { [weak self] in self?.scheduleSave() }
+        statusMenu.onChange = { [weak self] in self?.scheduleSave() }
         windowSwitcher.onChange = { [weak self] in self?.scheduleSave() }
         keyboardModes.onChange = { [weak self] in self?.scheduleSave() }
         hiddenBar.onChange = { [weak self] in self?.scheduleSave() }
@@ -388,23 +393,6 @@ extension SettingsStore {
         scheduleSave()
     }
 
-    func scratchpadLabel(for index: Int) -> String? {
-        scratchpadLabels[String(index)]
-    }
-
-    static func normalizedScratchpadLabels(_ labels: [String: String]) -> [String: String] {
-        labels.reduce(into: [:]) { normalized, entry in
-            guard let index = Int(entry.key.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  IPCScratchpadSlots.range.contains(index)
-            else {
-                return
-            }
-            let label = entry.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !label.isEmpty else { return }
-            normalized[String(index)] = label
-        }
-    }
-
     func applyExport(_ export: SettingsExport) {
         let trackpadGesturesWereAvailable = effectiveTrackpadGesturesEnabled
         isApplyingExport = true
@@ -466,6 +454,7 @@ extension SettingsStore {
         ipcEnabled = export.ipcEnabled
         gestures.apply(export.gestures)
         statusBar.apply(export.statusBar)
+        statusMenu.apply(export.statusMenu)
         hiddenBar.apply(export.hiddenBar)
         animationsEnabled = export.animationsEnabled
         animationSpeed = export.animationSpeed

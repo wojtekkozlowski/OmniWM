@@ -62,6 +62,15 @@ extension ShellVitreusDeskTests {
         )
     }
 
+    private func raster(_ widget: ShellRenderedWidget, hiding key: String, scale: CGFloat) throws -> VitreusRaster {
+        let slot = try VitreusFixture.element(widget, key: key).slot
+        let scene = widget.surface.scene
+        let layer = try ShellLayerScene.engineQueue.sync { try XCTUnwrap(scene.layers[slot]) }
+        ShellLayerScene.engineQueue.sync { layer.isHidden = true }
+        defer { ShellLayerScene.engineQueue.sync { layer.isHidden = false } }
+        return try raster(widget, scale: scale)
+    }
+
     nonisolated static func write(_ image: CGImage, name: String) throws {
         guard let directory = ProcessInfo.processInfo.environment["OMNIWM_SHELL_SNAPSHOTS"] else { return }
         let folder = URL(fileURLWithPath: directory)
@@ -112,13 +121,15 @@ extension ShellVitreusDeskTests {
         label: String
     ) throws {
         let cx = rect.minX + 176.5 * du
-        let grip = image.rgba(cx, rect.minY + 11 * du)
-        for (channel, ink) in [0xF5, 0xF7, 0xF5].enumerated() {
-            let composite = grip[channel] + 51 * (255 - grip[3]) / 255
-            XCTAssertEqual(composite, Int((0.2 * Double(ink) + 0.8 * 51).rounded()), accuracy: 3, label)
+        let gripY = rect.minY + 11 * du
+        let grip = image.rgba(cx, gripY)
+        let behind = try raster(widget, hiding: "grip", scale: image.scale).rgba(cx, gripY)
+        let twoEightBitBlends = 2.0
+        for (channel, ink) in [0xF5, 0xF7, 0xF5, 0xFF].enumerated() {
+            let expected = Double(behind[channel]) + 0.2 * Double(ink - behind[channel])
+            XCTAssertEqual(Double(grip[channel]), expected, accuracy: twoEightBitBlends, label)
         }
-        XCTAssertEqual(grip[3], 51, accuracy: 3, label)
-        XCTAssertEqual(image.rgba(cx + 143 * du, rect.minY + 49 * du)[3], 20, accuracy: 3, label)
+        XCTAssertEqual(image.rgba(cx + 143 * du, rect.minY + 49 * du)[3], 20, label)
         for tab in ["tab-pad", "tab-focus"] {
             let frame = try VitreusFixture.frame(widget, key: tab)
             let base = image.rgba(frame.midX, frame.minY + 3 * du)
@@ -162,7 +173,7 @@ extension ShellVitreusDeskTests {
         if page == "focus" {
             let ring = image.rgba(rect.minX + 176.5 * du, rect.minY + 118 * du)
             for (channel, value) in [0x9E, 0xD6, 0xBD, 0xFF].enumerated() {
-                XCTAssertEqual(ring[channel], value, accuracy: 4, name)
+                XCTAssertEqual(ring[channel], value, name)
             }
             for chip in ["chip-15", "chip-30"] {
                 let frame = try VitreusFixture.frame(widget, key: chip)
@@ -191,8 +202,9 @@ extension ShellVitreusDeskTests {
         let time = try VitreusFixture.frame(widget, key: "time")
         try VitreusFixture.drag(widget, key: "resize-sw", by: CGVector(dx: 200 * du, dy: -200 * du))
         let rect = try VitreusFixture.frame(widget, key: "desk")
-        XCTAssertEqual(rect.width / home.width, 0.5, accuracy: 1e-6)
-        XCTAssertEqual(try VitreusFixture.frame(widget, key: "time").height, time.height / 2, accuracy: 1)
+        XCTAssertEqual(rect.width, floatStored(home.width / 2))
+        let textHeightGrid: CGFloat = 1
+        XCTAssertEqual(try VitreusFixture.frame(widget, key: "time").height, time.height / 2, accuracy: textHeightGrid)
         let slots = try ["desk", "time"].map { try VitreusFixture.element(widget, key: $0).slot }
         let scene = widget.surface.scene
         let (wrapper, text) = ShellLayerScene.engineQueue.sync {
@@ -225,6 +237,19 @@ extension ShellVitreusDeskTests {
     }
 
     func testSettingsIslandPreviewDrawsTheDeskAndNativeGlass() async throws {
+        try await checkSettingsIslandPreview(renderBudget: ShellRenderTestBudget.unlimited)
+    }
+
+    #if OMNIWM_LIVE_CHECKS
+        func testRenderSpeedSettingsIslandPreviewStaysWithinProductionBudget() async throws {
+            try await checkSettingsIslandPreview(
+                renderBudget: ShellWidgetPackage.renderBudget,
+                snapshotSuffix: "-speed"
+            )
+        }
+    #endif
+
+    private func checkSettingsIslandPreview(renderBudget: UInt64, snapshotSuffix: String = "") async throws {
         let shell = try shell()
         let config = try VitreusFixture.config(shell)
         let island = try XCTUnwrap(config.island)
@@ -246,7 +271,7 @@ extension ShellVitreusDeskTests {
                 scale: 1,
                 surface: sample
             ),
-            settings: config.widgetSettings, expanded: true
+            settings: config.widgetSettings, expanded: true, renderBudget: renderBudget
         )
         let text = ShellTextStore()
         let tree = try XCTUnwrap(trees.first)
@@ -254,7 +279,7 @@ extension ShellVitreusDeskTests {
         for caption in ["Pad", "Focus", "READY", "30:00"] {
             XCTAssertTrue(text.strings.contains(caption), caption)
         }
-        let expanded = try await ShellSettingsPreview.render(request)
+        let expanded = try await ShellSettingsPreview.render(request, renderBudget: renderBudget)
         XCTAssertEqual(CGSize(width: expanded.width, height: expanded.height), sample.size)
         let bytes = try XCTUnwrap(expanded.dataProvider?.data) as Data
         func alpha(_ x: CGFloat, _ y: CGFloat) -> UInt8 {
@@ -264,15 +289,15 @@ extension ShellVitreusDeskTests {
         XCTAssertTrue((-20 ... 20).contains { alpha(rect.minX + 176.5 * du + CGFloat($0), rect.minY + 182 * du) > 0 })
         XCTAssertGreaterThan(alpha(rect.minX + 3 * du, rect.midY), 80)
         XCTAssertEqual(alpha(rect.minX - 40, rect.midY), 0)
-        try Self.write(expanded, name: "settings-vitreus-expanded-dark-1x")
+        try Self.write(expanded, name: "settings-vitreus-expanded-dark-1x\(snapshotSuffix)")
         let compact = try await ShellSettingsPreview.render(.init(
             config: config, surface: .island(expanded: false), style: .init(), scale: 1, dark: true, fullWidth: true,
             sourceGeneration: 0
-        ))
+        ), renderBudget: renderBudget)
         XCTAssertEqual(CGSize(width: compact.width, height: compact.height), sample.size)
         let pill = try XCTUnwrap(compact.dataProvider?.data) as Data
         XCTAssertGreaterThan(pill[35 * compact.bytesPerRow + 720 * 4 + 3], 80)
         XCTAssertEqual(pill[90 * compact.bytesPerRow + 720 * 4 + 3], 0)
-        try Self.write(compact, name: "settings-vitreus-compact-dark-1x")
+        try Self.write(compact, name: "settings-vitreus-compact-dark-1x\(snapshotSuffix)")
     }
 }

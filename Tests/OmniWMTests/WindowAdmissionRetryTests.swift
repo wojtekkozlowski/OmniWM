@@ -39,6 +39,35 @@ final class WindowAdmissionRetryTests: XCTestCase {
         await controller.axEventHandler.lifecycleQueries.task?.value
     }
 
+    func testWindowCreatedEventRunsAWaitingFocusedAdmissionRetryWithoutItsTimer() async {
+        let controller = WindowAdmissionTestSupport.controller()
+        let handler = controller.axEventHandler
+        let windowId: UInt32 = 467_404
+        let token = WindowToken(pid: 467_304, windowId: Int(windowId))
+        let timer = Task<Void, Never> { @MainActor in
+            for await _ in AsyncStream<Void>.makeStream().stream {}
+        }
+        handler.admissionRetryStateByWindowId[windowId] = AdmissionRetryState(
+            expectedToken: token,
+            axRef: nil,
+            reason: .degenerateGeometry,
+            attempt: 1,
+            generation: 1,
+            trigger: .focused(
+                token: token, source: .focusedWindowChanged, observationGeneration: 0, callbackGeneration: nil
+            ),
+            exhausted: false,
+            executionPhase: .waiting,
+            task: timer
+        )
+
+        handler.handleCGSEvent(.created(windowId: windowId, spaceId: 0))
+
+        XCTAssertNil(handler.admissionRetryStateByWindowId[windowId])
+        timer.cancel()
+        await timer.value
+    }
+
     func testRetryExhaustionSurvivesPIDAliasUntilAXIncarnationChanges() async {
         let controller = WindowAdmissionTestSupport.controller()
         let windowId: UInt32 = 467_403
@@ -1198,12 +1227,12 @@ final class WindowAdmissionRetryTests: XCTestCase {
         controller.factResolver.stop()
         controller.eventIntake.close()
         gate.release()
-        await fulfillment(of: [readFinished], timeout: 2)
+        await fulfillment(of: [readFinished], timeout: failureBound)
         controller.factResolver.deferredFactProvider = nil
         controller.axEventHandler.cancelCreatedWindowRetry(windowId: unrelatedWindowId)
     }
 
-    func testStoppedResolverDropsOldActivationCompletionAfterRestart() async {
+    func testStoppedResolverDropsOldActivationCompletionAfterRestart() async throws {
         let controller = WindowAdmissionTestSupport.controller()
         let pid: pid_t = 467_331
         let gate = FocusedFactReadGate()
@@ -1224,15 +1253,16 @@ final class WindowAdmissionRetryTests: XCTestCase {
                 observationGeneration: 1
             )
         )
-        await fulfillment(of: [readStarted], timeout: 2)
+        let staleResolution = try XCTUnwrap(controller.factResolver.deferredFactTask)
+        await fulfillment(of: [readStarted], timeout: failureBound)
 
         controller.factResolver.stop()
         controller.eventIntake.close()
         controller.eventIntake.open(sink: controller.eventInterpreter)
         let reopenedSeq = controller.eventIntake.lastSeq
         gate.release()
-        await fulfillment(of: [readFinished], timeout: 2)
-        await Task.yield()
+        await fulfillment(of: [readFinished], timeout: failureBound)
+        await staleResolution.value
         controller.eventIntake.drainNow()
 
         XCTAssertEqual(controller.eventIntake.lastSeq, reopenedSeq)

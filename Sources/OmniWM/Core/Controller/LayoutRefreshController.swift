@@ -8,24 +8,6 @@ import QuartzCore
 @MainActor final class LayoutRefreshController: NSObject {
     typealias PostLayoutAction = @MainActor () -> Void
 
-    @MainActor
-    private final class RefreshFrameContext {
-        private var cache: [WindowToken: CGRect?] = [:]
-        private(set) var requests = 0
-        private(set) var hits = 0
-
-        func fastFrame(for token: WindowToken, axRef: AXWindowRef) -> CGRect? {
-            requests += 1
-            if let cached = cache[token] {
-                hits += 1
-                return cached
-            }
-            let frame = AXWindowService.framePreferFast(axRef)
-            cache[token] = .some(frame)
-            return frame
-        }
-    }
-
     weak var controller: WMController?
     static let hiddenWindowEdgeRevealEpsilon: CGFloat = 1.0
     private static let delayedRevealVerificationDelay: Duration = .milliseconds(50)
@@ -66,10 +48,11 @@ import QuartzCore
     var displayTickMetrics = DisplayTickMetrics()
     var performanceCounters: PerformanceCounters?
     var displayLinkActivationForTests: ((CGDirectDisplayID) -> Bool)?
+    var screenParametersHandledForTests: (() -> Void)?
     var displayLinkCreationAllowedForTests: ((CGDirectDisplayID) -> Bool)?
     var activeDisplayLinkCountForTests: (() -> Int)?
     var fullRescanEnumerationSnapshotForTests: AXManager.FullRescanEnumerationSnapshot?
-    private var activeFrameContext: RefreshFrameContext?
+    private var activeFrameContext: LayoutRefreshFrameContext?
     private var nextPendingRevealTransactionId: UInt64 = 1
     private var pendingRevealTransactionsByWindowId: [Int: PendingRevealTransaction] = [:]
     private var pendingRevealVerificationTasksByWindowId: [Int: Task<Void, Never>] = [:]
@@ -86,8 +69,15 @@ import QuartzCore
         SkyLight.shared.nativeSpaceWindowInventory(spaceIds: $0)
     }
 
-    func fastFrame(for token: WindowToken, axRef: AXWindowRef) -> CGRect? {
-        activeFrameContext?.fastFrame(for: token, axRef: axRef)
+    var windowBoundsProvider: ([UInt32]) -> [UInt32: CGRect] = { SkyLight.shared.getWindowBounds($0) }
+
+    func primeFrames(for targets: [HideTarget], skipping isKnown: (WindowState) -> Bool) {
+        activeFrameContext?.prime(targets, skipping: isKnown, using: windowBoundsProvider)
+    }
+
+    func fastFrame(for token: WindowToken, axRef: AXWindowRef?) -> CGRect? {
+        guard let axRef else { return controller?.shellAppWindowManager.frame(for: token) }
+        return activeFrameContext?.fastFrame(for: token, axRef: axRef)
             ?? fastFrameProvider(token, axRef)
     }
 
@@ -109,7 +99,7 @@ import QuartzCore
         guard let controller else { return false }
         guard isCurrentRefreshGeneration(generation) else { return false }
 
-        activeFrameContext = RefreshFrameContext()
+        activeFrameContext = LayoutRefreshFrameContext()
         defer { activeFrameContext = nil }
 
         applyEffectPlan(plan, controller: controller)
@@ -258,7 +248,7 @@ extension LayoutRefreshController {
         for entry: WindowState,
         hiddenState: HiddenState
     ) -> Bool {
-        !hiddenState.workspaceInactive
+        entry.axRef != nil && !hiddenState.workspaceInactive
             && entry.mode == .floating
             && hiddenState.restoresViaFloatingState
     }
@@ -474,6 +464,9 @@ extension LayoutRefreshController {
                 controller.workspaceManager.applySessionPatch(plan.sessionPatch)
             }
             diffExecutor.execute(plan, controller: controller)
+            if !plan.isAnimationTick {
+                controller.shellAppWindowManager.reconcileAttachedGeometry(in: plan.workspaceId)
+            }
             controller.workspaceManager.setNiriRestorePlacements(plan.niriRestorePlacements)
             controller.workspaceManager.setDwindleRestorePlacements(plan.dwindleRestorePlacements)
         }

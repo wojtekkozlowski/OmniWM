@@ -30,11 +30,8 @@ final class WorkspaceBarNotificationBadgeIntegrationTests: XCTestCase {
         }
         controller.hasStartedServices = false
         manager.startShellHostIfNeeded(settings: controller.settings)
-        await until {
-            controller.layoutRefreshController.layoutState.activeRefresh == nil
-                && controller.layoutRefreshController.layoutState.pendingRefresh == nil
-                && controller.surfaceReconciler.pendingReconcileScope == nil
-        }
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+        controller.surfaceReconciler.reconcileNow()
         controller.hasStartedServices = true
         let initialSequence = controller.workspaceManager.worldSeq
         XCTAssertNil(controller.surfaceReconciler.pendingReconcileScope)
@@ -55,7 +52,7 @@ final class WorkspaceBarNotificationBadgeIntegrationTests: XCTestCase {
                 )
             ]
         )])
-        await fulfillment(of: [published], timeout: 2)
+        await fulfillment(of: [published], timeout: failureBound)
 
         XCTAssertEqual(service.bundleIDs, expected)
         XCTAssertEqual(service.label(for: "com.example.mail"), "7")
@@ -117,7 +114,7 @@ final class WorkspaceBarNotificationBadgeIntegrationTests: XCTestCase {
             manager.cleanup()
         }
         manager.apply([surface(tiled: [window("com.example.mail", id: 1)])])
-        await fulfillment(of: [published], timeout: 2)
+        await fulfillment(of: [published], timeout: failureBound)
         XCTAssertEqual(service.label(for: "com.example.mail"), "!")
 
         manager.apply([])

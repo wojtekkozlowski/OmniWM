@@ -230,6 +230,15 @@ struct WorldView {
     }
 
     private func islandWindow(_ entry: WindowState, column: Int) -> IslandNavigationSnapshot.Window {
+        if let hosted = entry.target.hostedMetadata {
+            return IslandNavigationSnapshot.Window(
+                token: entry.token,
+                bundle: hosted.appId,
+                name: hosted.title,
+                title: hosted.title,
+                column: column
+            )
+        }
         let cache = controller.appInfoCache
         let info = cache.hasCachedInfo(for: entry.pid) ? cache.info(for: entry.pid) : nil
         let name = info?.name ?? String(localized: "Unknown")
@@ -302,6 +311,10 @@ struct WorldView {
         return cachedBorderFrame(for: entry)
     }
 
+    func hasMotion(in workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        controller.workspaceManager.animationDriver.hasMotion(in: workspaceId)
+    }
+
     func cachedBorderFrame(for entry: WindowState) -> CGRect? {
         if let pending = controller.axManager.pendingFrameWrite(for: entry.windowId) {
             return pending
@@ -341,6 +354,14 @@ struct WorldView {
 }
 
 extension WorldView {
+    func edgePicturePresentation(for entry: borrowing WindowState) -> NiriEdgePicturePresentation? {
+        guard entry.layoutReason == .standard,
+              !controller.workspaceManager.isWindowSuppressedByMacOS(entry)
+        else { return nil }
+        if let hidden = entry.hiddenState, hidden.offscreenSide == nil { return nil }
+        return controller.niriEdgePictures.presentation(for: entry.token)
+    }
+
     func islandSurfaces() -> [DesiredIslandSurface] {
         guard controller.settings.island.enabled else { return [] }
         let topology = spaceTopology

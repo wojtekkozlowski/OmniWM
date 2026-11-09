@@ -23,21 +23,21 @@ final class ShellCurveTests: XCTestCase {
         line: UInt = #line
     ) {
         for (value, target) in zip(points(timing), [0, 0] + expected + [1, 1]) {
-            XCTAssertEqual(value, target, accuracy: 0.0001, file: file, line: line)
+            XCTAssertEqual(value, target, file: file, line: line)
         }
     }
 
     func testTwoSegmentCurvesBecomeKeyframesAndReverse() throws {
         let emphasized = try XCTUnwrap(ShellCurve(wire: 9, custom: nil))
         let frames = try XCTUnwrap(emphasized.keyframes)
-        XCTAssertEqual(frames.times.map(\.doubleValue), [0, 1.0 / 6.0, 1], accuracy: 0.0001)
+        XCTAssertEqual(frames.times.map(\.doubleValue), [0, 1.0 / 6.0, 1])
         XCTAssertEqual(frames.progress, [0, 0.4, 1])
         assertPoints(frames.timings[0], [0.3, 0, 0.8, 0.15])
         assertPoints(frames.timings[1], [0.05, 0.7, 0.1, 1])
 
         let reversed = try XCTUnwrap(emphasized.reversed.keyframes)
-        XCTAssertEqual(reversed.times.map(\.doubleValue), [0, 5.0 / 6.0, 1], accuracy: 0.0001)
-        XCTAssertEqual(reversed.progress.map { Double($0) }, [0, 0.6, 1], accuracy: 0.0001)
+        XCTAssertEqual(reversed.times.map(\.doubleValue), [0, 5.0 / 6.0, 1])
+        XCTAssertEqual(reversed.progress.map { Double($0) }, [0, 0.6, 1])
 
         let spatial = try XCTUnwrap(ShellCurve(wire: 13, custom: nil))
         XCTAssertNil(spatial.keyframes)
@@ -63,8 +63,8 @@ final class ShellCurveTests: XCTestCase {
         ))
         let frames = try XCTUnwrap(opening.curve.keyframes)
         XCTAssertEqual(frames.progress, [0, 0.4, 1])
-        XCTAssertEqual(opening.sample(0.4).opacity, 0.4, accuracy: 0.0001)
-        XCTAssertEqual(opening.sample(0.4).transform.m42, -6, accuracy: 0.0001)
+        XCTAssertEqual(opening.sample(0.4).opacity, 0.4)
+        XCTAssertEqual(opening.sample(0.4).transform.m42, -10 * CGFloat(1 - Float(0.4)))
 
         let closing = try XCTUnwrap(enter.plan(
             ShellShaderTransition(from: 1, to: 0, start: 0, duration: 1, forced: true),
@@ -74,7 +74,7 @@ final class ShellCurveTests: XCTestCase {
             size: size
         ))
         XCTAssertEqual(closing.curve, try XCTUnwrap(ShellCurve(wire: 9, custom: nil)).reversed)
-        XCTAssertEqual(closing.sample(0.6).opacity, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(closing.sample(0.6).opacity, 1 - Float(0.6))
 
         let custom = try XCTUnwrap(ShellEnter(Enter(curve: UInt8(OMNI_CURVE_CUSTOM)), curve: "0.1,0.2,0.3,0.4"))
         XCTAssertEqual(custom.curve, ShellCurve(points: [0.1, 0.2, 0.3, 0.4]))
@@ -83,14 +83,27 @@ final class ShellCurveTests: XCTestCase {
 
     func testCurvesGiveTheirValueAtAnyTime() throws {
         let linear = try XCTUnwrap(ShellCurve(wire: 1, custom: nil))
-        XCTAssertEqual(linear.value(at: 0.3), 0.3, accuracy: 0.0001)
+        let xResidual = ShellCurve.solverResidual
+        XCTAssertEqual(linear.value(at: 0.3), 0.3, accuracy: xResidual)
         let spatial = try XCTUnwrap(ShellCurve(wire: 13, custom: nil))
-        XCTAssertEqual(spatial.value(at: 0), 0, accuracy: 0.0001)
-        XCTAssertEqual(spatial.value(at: 1), 1, accuracy: 0.0001)
+        XCTAssertEqual(spatial.value(at: 0), 0)
+        XCTAssertEqual(spatial.value(at: 1), 1)
         XCTAssertGreaterThan((0 ... 100).map { spatial.value(at: CGFloat($0) / 100) }.max() ?? 0, 1.01)
         let emphasized = try XCTUnwrap(ShellCurve(wire: 9, custom: nil))
-        XCTAssertEqual(emphasized.value(at: 1.0 / 6.0), 0.4, accuracy: 0.0001)
-        XCTAssertEqual(emphasized.reversed.value(at: 5.0 / 6.0), 0.6, accuracy: 0.0001)
+        XCTAssertEqual(emphasized.value(at: 1.0 / 6.0), 0.4)
+        XCTAssertEqual(emphasized.reversed.value(at: 5.0 / 6.0), 0.6)
+    }
+
+    private var stretchOvershootCeiling: CGFloat {
+        let step = 1 / ShellStretch.rate
+        let retained = 1 / (1 + ShellStretch.damping * step)
+        let pull = retained * ShellStretch.stiffness * step * step
+        let decay = retained.squareRoot()
+        let turn = acos((1 + retained - pull) / (2 * decay))
+        let lean = (cos(turn) - (1 - pull) / decay) / sin(turn)
+        let crest = atan(-log(decay) / turn)
+        let crestStep = (2 * .pi - crest + atan2(lean, -1)) / turn
+        return hypot(1, lean) * pow(decay, crestStep) * cos(crest)
     }
 
     func testFastMovesStretchAlongTheirDirectionAndSettle() {
@@ -101,13 +114,22 @@ final class ShellCurveTests: XCTestCase {
         let moving = (0 ... steps).map { CGPoint(x: 0, y: CGFloat($0) * 2000 / ShellStretch.rate) }
         let deforms = ShellStretch.deforms(positions: moving, amount: 0.1)
         let peak = deforms.map(\.d).max() ?? 1
-        XCTAssertEqual(peak, 1.02, accuracy: 0.004)
-        XCTAssertEqual(deforms[steps / 2].a, 1 / deforms[steps / 2].d, accuracy: 0.004)
-        XCTAssertEqual(deforms[steps / 2].b, 0, accuracy: 0.0001)
+        let stretch: CGFloat = 2000 * 0.1 / 10000
+        XCTAssertGreaterThan(peak, 1 + stretch)
+        XCTAssertLessThanOrEqual(peak, 1 + stretch * (1 + stretchOvershootCeiling))
+        XCTAssertEqual(
+            deforms[steps / 2].a,
+            1 / deforms[steps / 2].d,
+            accuracy: stretch * stretch / (4 * (1 + stretch))
+        )
+        XCTAssertEqual(deforms[steps / 2].b, 0)
         XCTAssertEqual(deforms.last, .identity)
 
         let flung = (0 ... 30).map { CGPoint(x: CGFloat($0) * 100_000, y: 0) }
-        XCTAssertLessThanOrEqual(ShellStretch.deforms(positions: flung, amount: 0.1).map(\.a).max() ?? 0, 1.35 * 1.2)
+        XCTAssertLessThanOrEqual(
+            ShellStretch.deforms(positions: flung, amount: 0.1).map(\.a).max() ?? 0,
+            1 + ShellStretch.limit * (1 + stretchOvershootCeiling)
+        )
     }
 
     func testEntersWithStretchSampleTheirSlide() throws {
@@ -137,19 +159,19 @@ final class ShellCurveTests: XCTestCase {
         let old = CGRect(x: 0, y: 0, width: 20, height: 10)
         let new = CGRect(x: 100, y: 0, width: 20, height: 10)
         let trail = try XCTUnwrap(animation.trail(from: old, to: new))
-        XCTAssertEqual(trail.position.duration, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(trail.position.duration, 0.75)
         let sizes = try XCTUnwrap(trail.bounds.values as? [NSValue]).map(\.rectValue.size)
         let positions = try XCTUnwrap(trail.position.values as? [NSValue]).map(\.pointValue)
         XCTAssertEqual(positions.first, old.origin)
-        XCTAssertEqual(positions.last?.x ?? 0, 100, accuracy: 0.0001)
-        XCTAssertEqual(sizes.last?.width ?? 0, 20, accuracy: 0.0001)
+        XCTAssertEqual(positions.last?.x ?? 0, 100)
+        XCTAssertEqual(sizes.last?.width ?? 0, 20)
         let atLead = sizes.count * 2 / 3
         XCTAssertGreaterThan(sizes.map(\.width).max() ?? 0, 40)
-        XCTAssertEqual(positions[atLead].x + sizes[atLead].width, 120, accuracy: 2)
+        XCTAssertEqual(positions[atLead].x + sizes[atLead].width, 120)
 
         let back = try XCTUnwrap(animation.trail(from: new, to: old))
         let backPositions = try XCTUnwrap(back.position.values as? [NSValue]).map(\.pointValue)
-        XCTAssertEqual(backPositions[backPositions.count * 2 / 3].x, 0, accuracy: 2)
+        XCTAssertEqual(backPositions[backPositions.count * 2 / 3].x, 0)
 
         XCTAssertNil(ShellAnimation(motion: .spring, speed: 1).trail(from: old, to: new))
         XCTAssertNil(animation.trail(from: old, to: old))
@@ -177,8 +199,7 @@ final class ShellCurveTests: XCTestCase {
         ))
         XCTAssertEqual(
             unsafeDowncast(color as AnyObject, to: CGColor.self).components?.map { Double($0) } ?? [],
-            [0.4, 0.2, 0, 1],
-            accuracy: 0.0001
+            [0.4, 0.2, 0, 1]
         )
 
         XCTAssertNil(ShellAnimation(motion: .spring, speed: 1, curve: emphasized).keyframes(

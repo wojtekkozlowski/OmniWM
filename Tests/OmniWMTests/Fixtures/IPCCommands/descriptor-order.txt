@@ -96,3 +96,5 @@ toggle-shortcut-pause
 begin-prefix
 toggle-window-mode
 exit-keyboard-mode
+app-open
+app-new-window

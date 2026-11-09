@@ -19,6 +19,7 @@ final class AXManager {
     var onFrameApplyTerminated: ((AXFrameApplyResult) -> Void)?
     var onFrameApplySucceeded: ((AXFrameApplyResult) -> Void)?
     var onStableSizeClamp: ((AXFrameApplyResult) -> Void)?
+    var onParkFrameApplyFailed: ((AXFrameApplyResult) -> Void)?
     var onManagedWindowBindingFailed: ((pid_t) -> Void)? {
         get { managedWindowBindings.onManagedWindowBindingFailed }
         set { managedWindowBindings.onManagedWindowBindingFailed = newValue }
@@ -350,6 +351,17 @@ final class AXManager {
 extension AXManager {
     func isAwaitingFrameWrite(_ windowId: Int) -> Bool {
         frameLedger.hasPendingFrameWrite(for: windowId) || pendingFrameRetryRequestsByWindowId[windowId] != nil
+    }
+
+    func hasPendingFrameSizeChange(for windowId: Int, comparedTo size: CGSize) -> Bool {
+        let targets = [
+            frameLedger.pendingFrameWrite(for: windowId),
+            pendingFrameRetryRequestsByWindowId[windowId]?.frame
+        ].compactMap { $0 }
+        return targets.contains {
+            abs($0.width - size.width) > FrameTolerance.frameWrite
+                || abs($0.height - size.height) > FrameTolerance.frameWrite
+        }
     }
 
     func scheduleFrameRetry(_ retry: AXFrameRetryRequest) {

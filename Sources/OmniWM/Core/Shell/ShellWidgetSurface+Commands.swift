@@ -80,7 +80,7 @@ extension ShellWidgetSurface {
         return commands
     }
 
-    private struct TextPatch {
+    struct TextPatch {
         let id: UInt32
         let style: UInt32
         let color: Color
@@ -88,7 +88,7 @@ extension ShellWidgetSurface {
         let lines: UInt8
     }
 
-    private func textCommand(_ handle: ElementHandle, text: ShellTextStore, content: TextPatch) -> ShellLayerCommand {
+    func textCommand(_ handle: ElementHandle, text: ShellTextStore, content: TextPatch) -> ShellLayerCommand {
         let string = text.string(content.id)
         return imageCommand(handle, string, color: content.color, style: content.style, text: text) ?? .text(
             slot: handle.slot,
@@ -327,7 +327,7 @@ extension ShellWidgetSurface {
         {
             paint.material = 0
         }
-        let opaque = paint.material > 0 && NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        let opaque = paint.material > 0 && Self.reducesTransparency
         let glass = layout.core.kind(of: handle) == .glass
         return ShellLayerPaint(
             fill: opaque ? palette.color(paint.fill, default: .surface) : palette.color(paint.fill)
@@ -444,9 +444,9 @@ extension ShellWidgetSurface {
             return symbolImage(text.string(content.placeholder), color: content.color, style: content.style)
         }
         var rect = CGRect(x: 0, y: 0, width: key.pixels, height: key.pixels)
-        let image = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil).map { image in
-            content.color.isVisible ? tinted(image, palette.color(content.color, default: .foreground)) : image
-        }
+        let tint = palette.color(content.color, default: .foreground)
+        let image = icon.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            .map { content.color.isVisible || icon.isTemplate ? tinted($0, tint) : $0 }
         iconImages[key] = image
         return image
     }

@@ -405,7 +405,7 @@ final class CGSPhantomEventGuardTests: XCTestCase {
         }
         handler.processCreatedWindow(windowId: 949_303)
         let task = try XCTUnwrap(handler.lifecycleQueries.task)
-        await fulfillment(of: [queryStarted], timeout: 2)
+        await fulfillment(of: [queryStarted], timeout: failureBound)
         handler.flushManagedReplacementBurst(for: key)
         XCTAssertNil(controller.workspaceManager.entry(for: oldToken))
         XCTAssertNil(engine.findNode(for: oldToken, in: workspaceId))
@@ -612,7 +612,9 @@ final class CGSPhantomEventGuardTests: XCTestCase {
         await controller.axEventHandler.lifecycleQueries.task?.value
 
         let entryAfter = try XCTUnwrap(controller.workspaceManager.entry(for: token))
-        XCTAssertTrue(CFEqual(entryAfter.axRef.element, entryBefore.axRef.element))
+        let beforeReference = try XCTUnwrap(entryBefore.axRef)
+        let afterReference = try XCTUnwrap(entryAfter.axRef)
+        XCTAssertTrue(CFEqual(afterReference.element, beforeReference.element))
         XCTAssertEqual(entryAfter.workspaceId, entryBefore.workspaceId)
         XCTAssertEqual(entryAfter.mode, entryBefore.mode)
         XCTAssertEqual(entryAfter.hiddenState, entryBefore.hiddenState)

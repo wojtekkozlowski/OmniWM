@@ -69,6 +69,7 @@ final class WorldStore {
             false
         }
         preMutate()
+        let familyEvents = hostedFamilyEvents(for: event, monitors: monitors)
         applyWindowMutationBeforePlan(event, monitors: monitors)
         let existingEntry = event.token.flatMap { model.entry(for: $0) }
         let normalizedEvent = EventNormalizer.normalize(
@@ -84,10 +85,12 @@ final class WorldStore {
             monitors: monitors,
             windowExistedBeforeMutation: windowExistedBeforeMutation
         )
-        let resolvedPlan = resolvePlan(plan, normalizedEvent.token, reducerSnapshot)
+        var resolvedPlan = resolvePlan(plan, normalizedEvent.token, reducerSnapshot)
+        applyHostedFamilyEvents(familyEvents, monitors: monitors, snapshot: snapshot, plan: &resolvedPlan)
         applyWindowRemovalAfterPlan(event, monitors: monitors)
 
-        var committedSnapshot = resolvedPlan.mutatesRuntimeState || event.mutatesSnapshotAfterPlan
+        var committedSnapshot = resolvedPlan.mutatesRuntimeState || event.mutatesSnapshotAfterPlan || !familyEvents
+            .isEmpty
             ? snapshot()
             : reducerSnapshot
         completeSnapshot(&committedSnapshot)
@@ -152,7 +155,7 @@ final class WorldStore {
         }
     }
 
-    private func applyWindowMutationBeforePlan(_ event: WMEvent, monitors: [Monitor]) {
+    func applyWindowMutationBeforePlan(_ event: WMEvent, monitors: [Monitor]) {
         switch event.reconcileDomain {
         case .window:
             applyWindowEventBeforePlan(event, monitors: monitors)
@@ -174,6 +177,7 @@ final class WorldStore {
 
         case .topLevelInventoryObserved,
              .floatingGeometryUpdated,
+             .hostedWindowGeometryObserved,
              .floatingStateChanged,
              .manualLayoutOverrideChanged,
              .niriPlacementsResolved,
@@ -256,19 +260,20 @@ final class WorldStore {
             workspaceId,
             _,
             mode,
-            axRef,
+            target,
             ruleEffects,
             admissionHints,
             lifetimeAuthority,
             _,
             metadata,
+            _,
             _
         ) = event else { preconditionFailure("Unexpected event for applyWindowAdmission") }
         let resolvedAdmissionHints = canUpdateAdmissionHints(for: token)
             ? admissionHints
             : model.admissionHints(for: token) ?? admissionHints
         model.upsert(
-            window: axRef,
+            target: target,
             pid: token.pid,
             windowId: token.windowId,
             workspace: workspaceId,

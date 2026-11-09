@@ -222,7 +222,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         XCTAssertFalse(handler.hasPendingManagedReplacementDestroy(fixture.closingToken))
         XCTAssertTrue(handler.dispatchAdmissionRetry(windowId: windowId))
         let completion = try XCTUnwrap(handler.admissionRetryStateByWindowId[windowId]?.task)
-        await fulfillment(of: [entered], timeout: 2)
+        await fulfillment(of: [entered], timeout: failureBound)
 
         XCTAssertEqual(controller.axManager.lastAppliedFrame(for: fixture.closingToken.windowId), frame)
         XCTAssertNotNil(controller.workspaceManager.entry(for: fixture.closingToken))
@@ -259,13 +259,13 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         XCTAssertEqual(focusThenDestroy.preferredWindowId, control.preferredWindowId)
         XCTAssertEqual(focusThenDestroy.selectedWindowId, control.selectedWindowId)
         XCTAssertEqual(focusThenDestroy.activeColumnIndex, control.activeColumnIndex)
-        XCTAssertEqual(focusThenDestroy.viewOffset, control.viewOffset, accuracy: 0.5)
+        XCTAssertEqual(focusThenDestroy.viewOffset, control.viewOffset)
         XCTAssertEqual(destroyThenFocus.activeWorkspaceIsLocal, control.activeWorkspaceIsLocal)
         XCTAssertEqual(destroyThenFocus.focusedWindowId, control.focusedWindowId)
         XCTAssertEqual(destroyThenFocus.preferredWindowId, control.preferredWindowId)
         XCTAssertEqual(destroyThenFocus.selectedWindowId, control.selectedWindowId)
         XCTAssertEqual(destroyThenFocus.activeColumnIndex, control.activeColumnIndex)
-        XCTAssertEqual(destroyThenFocus.viewOffset, control.viewOffset, accuracy: 0.5)
+        XCTAssertEqual(destroyThenFocus.viewOffset, control.viewOffset)
         XCTAssertTrue(control.closingWindowWasRemoved)
         XCTAssertTrue(focusThenDestroy.closingWindowWasRemoved)
         XCTAssertTrue(destroyThenFocus.closingWindowWasRemoved)
@@ -294,7 +294,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         }
         handler.handleCGSEvent(.closed(windowId: UInt32(fixture.closingToken.windowId)))
         let queryTask = try XCTUnwrap(handler.lifecycleQueries.task)
-        await fulfillment(of: [started], timeout: 2)
+        await fulfillment(of: [started], timeout: failureBound)
 
         let probeId = try Self.observeRemoteFocus(in: fixture)
         controller.deadlineWheel.cancel(intentId: probeId)
@@ -359,7 +359,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
                 spaceId: 0
             ))
             let queryTask = try XCTUnwrap(handler.lifecycleQueries.task)
-            await fulfillment(of: [started], timeout: 2)
+            await fulfillment(of: [started], timeout: failureBound)
 
             let probeId = try Self.observeRemoteFocus(in: fixture)
             controller.deadlineWheel.cancel(intentId: probeId)
@@ -626,8 +626,9 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         defer { stop(fixture) }
         let controller = fixture.controller
         let remoteEntry = try XCTUnwrap(controller.workspaceManager.entry(for: fixture.remoteToken))
+        let remoteReference = try XCTUnwrap(remoteEntry.axRef)
         let remoteFact = FocusedWindowFact(
-            axRef: remoteEntry.axRef,
+            axRef: remoteReference,
             isFullscreen: false,
             isSystemModalSurface: false
         )
@@ -659,10 +660,9 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         await controller.axEventHandler.awaitPendingManagedReplacementBursts(for: [fixture.pid])
         await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
         let settledViewport = controller.workspaceManager.niriViewportState(for: fixture.localWorkspaceId)
-        let previousSeq = controller.eventIntake.lastSeq
-        await gate.resolve(remoteFact)
-        await waitForIntake(after: previousSeq, controller: controller)
-        controller.eventIntake.drainNow()
+        await WindowAdmissionTestSupport.awaitActivationFactsDelivery(to: controller) {
+            await gate.resolve(remoteFact)
+        }
         let viewport = controller.workspaceManager.niriViewportState(for: fixture.localWorkspaceId)
 
         XCTAssertEqual(controller.activeWorkspace()?.id, fixture.localWorkspaceId)
@@ -670,11 +670,12 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         XCTAssertNil(controller.intentLedger.openSameAppCloseProbe())
         XCTAssertEqual(viewport.selectedNodeId, settledViewport.selectedNodeId)
         XCTAssertEqual(viewport.activeColumnIndex, settledViewport.activeColumnIndex)
-        XCTAssertEqual(viewport.viewOffset, settledViewport.viewOffset, accuracy: 0.5)
+        XCTAssertEqual(viewport.viewOffset, settledViewport.viewOffset)
     }
 
     private static func makeFixture() throws -> Fixture {
         let controller = WindowAdmissionTestSupport.controller(prefix: "OmniWMWindowCloseFocusRecoveryTests")
+        controller.motionPolicy.animationsEnabled = false
         let localWorkspaceId = try XCTUnwrap(
             controller.workspaceManager.workspaceId(for: "1", createIfMissing: true)
         )
@@ -813,41 +814,21 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         to newToken: WindowToken,
         controller: WMController
     ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
         let windowId = try XCTUnwrap(UInt32(exactly: newToken.windowId))
-        while (controller.workspaceManager.entry(for: newToken) == nil
-            || controller.axEventHandler.admissionRetryStateByWindowId[windowId] != nil),
-            clock.now < deadline
-        {
-            await Task.yield()
-        }
+        try await waitForAdmissionRetryToFinish(windowId: windowId, controller: controller)
         XCTAssertNil(controller.workspaceManager.entry(for: oldToken))
         XCTAssertNotNil(controller.workspaceManager.entry(for: newToken))
-        XCTAssertNil(controller.axEventHandler.admissionRetryStateByWindowId[windowId])
     }
 
     private static func waitForAdmissionRetryToFinish(
         windowId: UInt32,
         controller: WMController
     ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while controller.axEventHandler.admissionRetryStateByWindowId[windowId] != nil,
-              clock.now < deadline
-        {
-            await Task.yield()
-        }
-        XCTAssertNil(controller.axEventHandler.admissionRetryStateByWindowId[windowId])
-    }
-
-    private static func waitForIntake(after sequence: UInt64, controller: WMController) async {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while controller.eventIntake.lastSeq <= sequence, clock.now < deadline {
-            await Task.yield()
-        }
-        XCTAssertGreaterThan(controller.eventIntake.lastSeq, sequence)
+        let handler = controller.axEventHandler
+        XCTAssertTrue(handler.dispatchAdmissionRetry(windowId: windowId))
+        let rebind = try XCTUnwrap(handler.admissionRetryStateByWindowId[windowId]?.task)
+        await rebind.value
+        XCTAssertNil(handler.admissionRetryStateByWindowId[windowId])
     }
 
     @discardableResult

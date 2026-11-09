@@ -9,6 +9,8 @@ import QuartzCore
 import XCTest
 
 private let unit = 1.35
+private let markIcons = 63.0
+private let statsRoom = 25.0
 private let cu = 1.5525
 
 @MainActor
@@ -118,12 +120,24 @@ final class ShellVitreusNotchesTests: XCTestCase {
 extension ShellVitreusNotchesTests {
     func testThreePiecesTakeTheVitreusSegmentGeometryAndTheTitleSlotStaysFixed() throws {
         var fixture = try fixture()
-        XCTAssertEqual(try frame(fixture, "bar-clock").midX, 960 - 164 * unit / 2, accuracy: 0.001)
+        XCTAssertEqual(
+            try frame(fixture, "bar-clock").midX,
+            960 - 164 * unit / 2,
+            accuracy: .floatRounding(operations: 4, at: 960)
+        )
         let span = try middle(fixture)
         let expected = [
-            ("notch-left", CGRect(x: -12 * unit, y: -12 * unit, width: 175.5 * unit, height: 48 * unit)),
+            ("notch-left", CGRect(x: -12 * unit, y: -12 * unit, width: (136 + markIcons) * unit, height: 48 * unit)),
             ("notch-middle", CGRect(x: span.from, y: -12 * unit, width: span.to - span.from, height: 48 * unit)),
-            ("notch-right", CGRect(x: 1920 - 116 * unit, y: -12 * unit, width: 128 * unit, height: 48 * unit))
+            (
+                "notch-right",
+                CGRect(
+                    x: 1920 - (116 + statsRoom) * unit,
+                    y: -12 * unit,
+                    width: (128 + statsRoom) * unit,
+                    height: 48 * unit
+                )
+            )
         ]
         let glass = try VitreusFixture.element(fixture.widget, key: "bar")
         for (key, rect) in expected {
@@ -133,30 +147,33 @@ extension ShellVitreusNotchesTests {
             let shape = try XCTUnwrap(ShellLayerScene.engineQueue.sync {
                 fixture.widget.surface.scene.glassShapes[handle.slot]
             }, key)
-            XCTAssertEqual(shape.radius, 48 * unit * 0.34, accuracy: 0.001, key)
+            XCTAssertEqual(shape.radius, floatStored(48 * unit * 0.34), key)
         }
         let title = try frame(fixture, "title-button")
-        XCTAssertEqual(title.width, 150 * unit, accuracy: 0.001)
-        XCTAssertEqual(title.minX, span.from + 26 * unit + (try clockWidth(fixture)) + 14 * unit, accuracy: 0.001)
+        XCTAssertEqual(title.width, 150 * unit)
         XCTAssertEqual(
-            try frame(fixture, "title-text").minX, (title.minX + 6 * unit + 0.5).rounded(.down), accuracy: 0.001
+            title.minX,
+            span.from + 26 * unit + (try clockWidth(fixture)) + 14 * unit,
+            accuracy: .floatRounding(operations: 6, at: 960)
+        )
+        XCTAssertEqual(
+            try frame(fixture, "title-text").minX, (title.minX + 6 * unit + 0.5).rounded(.down)
         )
         let controls = try frame(fixture, "bar-controls")
         let logo = try frame(fixture, "bar-omniwm")
         let search = try frame(fixture, "bar-search")
-        XCTAssertEqual(controls.midX, 1920 - 32.5 * unit, accuracy: 0.001)
-        XCTAssertEqual(logo.midX, 1920 - 58.5 * unit, accuracy: 0.001)
-        XCTAssertEqual(search.midX, 1920 - 84 * unit, accuracy: 0.001)
-        XCTAssertEqual(try frame(fixture, "workspace-overview").midX, 36 * unit, accuracy: 0.001)
+        XCTAssertEqual(controls.midX, 1920 - 32.5 * unit, accuracy: .floatRounding(operations: 4, at: 1920))
+        XCTAssertEqual(logo.midX, 1920 - 58.5 * unit, accuracy: .floatRounding(operations: 4, at: 1920))
+        XCTAssertEqual(search.midX, 1920 - (84 + statsRoom) * unit, accuracy: .floatRounding(operations: 4, at: 1920))
         for key in ["bar-controls", "bar-clock", "title-button"] {
-            XCTAssertEqual(try frame(fixture, key).minY, 0, accuracy: 0.001, key)
-            XCTAssertEqual(try frame(fixture, key).height, 36 * unit, accuracy: 0.001, key)
+            XCTAssertEqual(try frame(fixture, key).minY, 0, key)
+            XCTAssertEqual(try frame(fixture, key).height, floatStored(36 * unit), key)
         }
         let before = try frame(fixture, "notch-middle")
         fixture.title = "A much longer document title that runs past the fixed segment title"
         show(fixture)
         ShellVitreusBarTests.assertRect(try frame(fixture, "notch-middle"), before, "fixed title")
-        XCTAssertEqual(try frame(fixture, "title-button").width, 150 * unit, accuracy: 0.001)
+        XCTAssertEqual(try frame(fixture, "title-button").width, 150 * unit)
     }
 
     func testPieceWidthsSpringAndTheSegBodyKeepsOneBlendAndTheThinFrame() throws {
@@ -164,21 +181,21 @@ extension ShellVitreusNotchesTests {
         let glass = try VitreusFixture.element(fixture.widget, key: "bar")
         let layout = fixture.widget.surface.layout
         let recipe = try XCTUnwrap(ShellGlassRecipe(fixture.widget.text.string(layout.core.content(of: glass).text)))
-        XCTAssertEqual(recipe.blend, 28 * unit, accuracy: 1e-6)
+        XCTAssertEqual(recipe.blend, recipeStored(28 * unit))
         for key in ["notch-left", "notch-middle", "notch-right"] {
             let shape = try VitreusFixture.element(fixture.widget, key: key)
             guard case let .spring(response, bounce)? = fixture.widget.surface.animation(for: shape)?.motion else {
                 return XCTFail("\(key) needs the calm width spring")
             }
-            XCTAssertEqual(response, 0.513, accuracy: 1e-6, key)
-            XCTAssertEqual(bounce, 0.06, accuracy: 1e-6, key)
+            XCTAssertEqual(response, 0.513, key)
+            XCTAssertEqual(bounce, 0.06, key)
             let reveal =
                 try XCTUnwrap(ShellRevealRecipe(fixture.widget.text.string(layout.core.paint(of: shape).reveal)))
-            XCTAssertEqual(reveal.response, 0.513, accuracy: 1e-6, key)
+            XCTAssertEqual(reveal.response, 0.513, key)
             let morph = try morph(fixture, key)
             XCTAssertEqual(morph.stop(at: 1).height, 1, key)
-            XCTAssertEqual(morph.stop(at: 0).height, 20 * unit / (48 * unit), accuracy: 1e-6, key)
-            XCTAssertEqual(morph.stop(at: 0).dy, -(28 * unit) / 2, accuracy: 1e-6, key)
+            XCTAssertEqual(morph.stop(at: 0).height, recipeStored(20 * unit / (48 * unit)), key)
+            XCTAssertEqual(morph.stop(at: 0).dy, recipeStored(-(28 * unit) / 2), key)
         }
         let handle = try VitreusFixture.element(fixture.widget, key: "frame")
         let ring = try XCTUnwrap(ShellLayerScene.engineQueue.sync {
@@ -186,7 +203,7 @@ extension ShellVitreusNotchesTests {
         })
         let hole = ring.rect.insetBy(dx: ring.thickness, dy: ring.thickness)
         for value in [hole.minX, 1920 - hole.maxX, hole.minY, 1080 - hole.maxY] {
-            XCTAssertEqual(value, 8 * unit, accuracy: 0.001)
+            XCTAssertEqual(value, 8 * unit, accuracy: .floatRounding(operations: 3, at: ring.rect.width))
         }
         XCTAssertGreaterThanOrEqual(-ring.rect.minX, 2 * 28 * unit)
         let before = try frame(fixture, "notch-middle")
@@ -198,10 +215,18 @@ extension ShellVitreusNotchesTests {
         let tray = 42 * unit
         let span = try middle(fixture, tray: tray)
         let after = try frame(fixture, "notch-middle")
-        XCTAssertEqual(after.minX, span.from, accuracy: 0.001)
-        XCTAssertEqual(after.maxX, span.to, accuracy: 0.001)
-        XCTAssertEqual(after.width - before.width, tray + 12 * unit, accuracy: 0.001)
-        XCTAssertEqual(try frame(fixture, "tray-item-1").midX - 9 * unit, span.to - 26 * unit - tray, accuracy: 0.5)
+        XCTAssertEqual(after.minX, floatStored(span.from))
+        XCTAssertEqual(after.maxX, floatStored(span.to))
+        XCTAssertEqual(
+            after.width - before.width,
+            tray + 12 * unit,
+            accuracy: .floatRounding(operations: 2, at: after.width)
+        )
+        XCTAssertEqual(
+            try frame(fixture, "tray-item-1").midX - 9 * unit,
+            (span.to - 26 * unit - tray + 0.5).rounded(.down),
+            accuracy: .floatRounding(operations: 4, at: span.to)
+        )
     }
 
     func testRightTabOpensTheDeskWhileTheOpenerAndTitleTabStayHidden() throws {
@@ -209,14 +234,19 @@ extension ShellVitreusNotchesTests {
         XCTAssertFalse(has(fixture, "desk-opener"))
         XCTAssertFalse(has(fixture, "shell"))
         XCTAssertFalse(has(fixture, "frame-hover-top"))
+        let centre = (46 * unit + 1080 - 8 * unit) / 2
         for name in ["left", "right"] {
             XCTAssertEqual(
                 try frame(fixture, "frame-hover-" + name).midY,
-                (46 * unit + 1080 - 8 * unit) / 2,
-                accuracy: 0.001
+                centre,
+                accuracy: .floatRounding(operations: 2, at: centre)
             )
         }
-        XCTAssertEqual(try frame(fixture, "frame-hover-bottom").midX, 960, accuracy: 0.001)
+        XCTAssertEqual(
+            try frame(fixture, "frame-hover-bottom").midX,
+            960,
+            accuracy: .floatRounding(operations: 2, at: 960)
+        )
         let hot = try frame(fixture, "frame-hover-right")
         hover(fixture, at: CGPoint(x: hot.midX, y: hot.midY))
         XCTAssertTrue(has(fixture, "frame-tab-right"))
@@ -249,9 +279,12 @@ extension ShellVitreusNotchesTests {
             XCTAssertTrue(fixture.widget.surface.containsShape(at: point), "\(point)")
         }
         let areas = [
-            ("left", CGRect(x: 0, y: 0, width: 163.5 * unit, height: 36 * unit)),
+            ("left", CGRect(x: 0, y: 0, width: (124 + markIcons) * unit, height: 36 * unit)),
             ("middle", CGRect(x: span.from, y: 0, width: span.to - span.from, height: 36 * unit)),
-            ("right", CGRect(x: 1920 - 116 * unit, y: 0, width: 116 * unit, height: 36 * unit))
+            (
+                "right",
+                CGRect(x: 1920 - (116 + statsRoom) * unit, y: 0, width: (116 + statsRoom) * unit, height: 36 * unit)
+            )
         ]
         for (name, rect) in areas {
             ShellVitreusBarTests.assertRect(try frame(fixture, "bar-hover-" + name), rect, name)
@@ -284,7 +317,7 @@ extension ShellVitreusNotchesTests {
     func testEachPieceDrawsItsOwnSlotsOnADisplayWithoutANotch() throws {
         let fixture = try fixture()
         let owners = [
-            ("left", ["workspace-overview"]), ("middle", ["bar-clock", "title-button"]),
+            ("left", ["workspace-hit-1"]), ("middle", ["bar-clock", "title-button"]),
             ("right", ["bar-search", "bar-omniwm", "bar-controls"])
         ]
         for (name, keys) in owners {
@@ -342,26 +375,26 @@ extension ShellVitreusNotchesTests {
         let fixture = try fixture()
         trigger(fixture, "drawer-calendar")
         let calendar = try frame(fixture, "drawer-frame-calendar")
-        XCTAssertEqual(calendar.midX, 960, accuracy: 0.001)
-        XCTAssertEqual(calendar.minY, -12 * unit, accuracy: 0.001)
-        XCTAssertEqual(calendar.width, 463 * cu, accuracy: 0.001)
-        XCTAssertEqual(calendar.height, 28 * unit + 379 * cu + 30 * unit, accuracy: 0.001)
+        XCTAssertEqual(calendar.midX, 960)
+        XCTAssertEqual(calendar.minY, floatStored(-12 * unit))
+        XCTAssertEqual(calendar.width, floatStored(463 * cu))
+        XCTAssertEqual(calendar.height, floatStored(28 * unit + 379 * cu + 30 * unit))
         let content = try frame(fixture, "drawer-content-calendar")
-        XCTAssertEqual(content.midX, 960, accuracy: 0.001)
-        XCTAssertEqual(content.minY, 46 * unit - 0.5 * cu, accuracy: 0.001)
+        XCTAssertEqual(content.midX, 960)
+        XCTAssertEqual(content.minY, floatStored(46 * unit - 0.5 * cu))
         let opening = try morph(fixture, "drawer-frame-calendar")
-        XCTAssertEqual(opening.stop(at: 0).dx, 0, accuracy: 0.001)
-        XCTAssertEqual(opening.anchor.x, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(opening.stop(at: 0).dx, 0)
+        XCTAssertEqual(opening.anchor.x, 0.5)
         XCTAssertEqual(opening.anchor.y, 0)
         trigger(fixture, "drawer-controls")
         trigger(fixture, "drawer-close")
         trigger(fixture, "drawer-controls")
         let controls = try frame(fixture, "drawer-frame-controls")
         let centre = 1920 - 8 * unit - 162.5 * cu
-        XCTAssertEqual(controls.midX, centre + 7 * unit, accuracy: 0.001)
-        XCTAssertEqual(controls.minY, -12 * unit, accuracy: 0.001)
+        XCTAssertEqual(controls.midX, centre + 7 * unit, accuracy: .floatRounding(operations: 2, at: controls.midX))
+        XCTAssertEqual(controls.minY, floatStored(-12 * unit))
         let slide = try morph(fixture, "drawer-frame-controls").stop(at: 0).dx
-        XCTAssertEqual(slide, 1920 - 32.5 * unit - centre, accuracy: 0.001)
+        XCTAssertEqual(slide, recipeStored(1920 - 32.5 * unit - centre))
         for name in ["controls", "calendar"] {
             for phase in ["open", "close"] {
                 for sign in ["-1", "1"] {
@@ -399,9 +432,21 @@ extension ShellVitreusNotchesTests {
         let numbers = ShellVitreusBarTests.numbers(fixture.widget.text.string(layout.core.content(of: main).text)
             .replacingOccurrences(of: "M", with: " ").replacingOccurrences(of: "Q", with: " "))
         XCTAssertEqual(numbers.count, 10)
-        XCTAssertEqual(zone.minX + numbers[4], right - column / 2, accuracy: 0.25)
-        XCTAssertEqual(numbers[5], 18 * unit - 0.5, accuracy: 0.25)
-        XCTAssertEqual(numbers[8] - numbers[0], 0.6 * column, accuracy: 0.5)
+        func jitter(_ seed: Double) -> Double {
+            0.15 * unit * sin(seed * (.pi / 180))
+        }
+        let halfDecimal = 0.0005
+        XCTAssertEqual(
+            zone.minX + numbers[4],
+            right - column / 2 + jitter(42400 + 97),
+            accuracy: halfDecimal + .floatRounding(operations: 1, at: zone.width)
+        )
+        XCTAssertEqual(numbers[5], pathNumber(18 * unit - 0.5 + jitter(42400 + 97 + 60)))
+        XCTAssertEqual(
+            numbers[8] - numbers[0],
+            0.6 * column + jitter(42400 + 2 * 97) - jitter(42400),
+            accuracy: 2 * halfDecimal
+        )
         XCTAssertLessThan(day.midY, numbers[5])
         XCTAssertGreaterThan(meridiem.midY, numbers[5])
     }
@@ -416,27 +461,27 @@ extension ShellVitreusNotchesTests {
             CGRect(x: span.from, y: -12 * unit, width: span.to - span.from, height: 12 * unit + top + 36 * unit),
             "middle"
         )
-        for key in ["notch-left", "notch-right", "bar-controls", "workspace-overview"] {
+        for key in ["notch-left", "notch-right", "bar-controls", "workspace-hit-1"] {
             ShellVitreusBarTests.assertRect(try frame(notched, key), try frame(plain, key), key)
         }
-        XCTAssertEqual(try frame(plain, "notch-middle").minY, -12 * unit, accuracy: 0.001)
-        XCTAssertEqual(try frame(notched, "bar-clock").minY, top, accuracy: 0.001)
-        XCTAssertEqual(try frame(notched, "clock-hour").midY - top, try frame(plain, "clock-hour").midY, accuracy: 1)
-        XCTAssertEqual(try frame(notched, "bar-hover-middle").minY, top, accuracy: 0.001)
+        XCTAssertEqual(try frame(plain, "notch-middle").minY, floatStored(-12 * unit))
+        XCTAssertEqual(try frame(notched, "bar-clock").minY, top)
+        XCTAssertEqual(try frame(notched, "clock-hour").midY - top, try frame(plain, "clock-hour").midY)
+        XCTAssertEqual(try frame(notched, "bar-hover-middle").minY, top)
         trigger(notched, "drawer-calendar")
-        XCTAssertEqual(try frame(notched, "drawer-frame-calendar").minY, -12 * unit, accuracy: 0.001)
-        XCTAssertEqual(try frame(notched, "drawer-content-calendar").minY, top + 46 * unit - 0.5 * cu, accuracy: 0.001)
+        XCTAssertEqual(try frame(notched, "drawer-frame-calendar").minY, floatStored(-12 * unit))
+        XCTAssertEqual(try frame(notched, "drawer-content-calendar").minY, floatStored(top + 46 * unit - 0.5 * cu))
         trigger(notched, "drawer-controls")
         trigger(notched, "drawer-close")
         trigger(notched, "drawer-controls")
-        XCTAssertEqual(try frame(notched, "drawer-frame-controls").minY, -12 * unit, accuracy: 0.001)
+        XCTAssertEqual(try frame(notched, "drawer-frame-controls").minY, floatStored(-12 * unit))
     }
 
     func testSegBodySnapshotHasGlassOnThePiecesAndClearGaps() throws {
         let fixture = try fixture()
         let body = try VitreusFixture.body(fixture.widget, key: "bar")
         guard ShellLayerScene.engineQueue.sync(execute: { body.nativeAvailable }) else {
-            throw XCTSkip("Native glass is unavailable")
+            throw MissingTestPrerequisite("Native glass is unavailable")
         }
         let crop = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let full = try VitreusFixture.pixels(fixture.widget, crop: crop, scale: 1)

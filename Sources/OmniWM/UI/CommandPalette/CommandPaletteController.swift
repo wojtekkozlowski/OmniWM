@@ -183,7 +183,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         installEventMonitor()
 
         isVisible = true
-        wmController.focusPolicyEngine.beginLease(owner: .commandPalette, reason: "command_palette", duration: nil)
+        claimPaletteInput(wmController)
         environment.observeClipboardItems(wmController) { [weak self] items in
             guard let self, self.isVisible else { return }
             self.isClipboardHistoryEnabled = self.environment.isClipboardHistoryEnabled(wmController)
@@ -389,7 +389,7 @@ extension CommandPaletteController {
         menuSession.invalidate()
         if let wmController {
             environment.observeClipboardItems(wmController, nil)
-            wmController.focusPolicyEngine.endLease(owner: .commandPalette)
+            releasePaletteInput(wmController)
         }
 
         var defersContentClear = false
@@ -422,6 +422,25 @@ extension CommandPaletteController {
         if let restoreTarget {
             _ = focusSession.focus(target: restoreTarget)
         }
+    }
+
+    private func claimPaletteInput(_ wmController: WMController) {
+        wmController.focusPolicyEngine.beginLease(owner: .commandPalette, reason: "command_palette", duration: nil)
+        reservePaletteShortcuts(wmController)
+        environment.observeKeyboardLayout { [weak self] in
+            guard let self, self.isVisible, let wmController = self.wmController else { return }
+            self.reservePaletteShortcuts(wmController)
+        }
+    }
+
+    private func reservePaletteShortcuts(_ wmController: WMController) {
+        wmController.hotkeys.setPaletteShortcutChords(environment.paletteShortcuts().chords.map(\.binding))
+    }
+
+    private func releasePaletteInput(_ wmController: WMController) {
+        environment.observeKeyboardLayout(nil)
+        wmController.focusPolicyEngine.endLease(owner: .commandPalette)
+        wmController.hotkeys.setPaletteShortcutChords([])
     }
 
     private func clearPresentedContent() {

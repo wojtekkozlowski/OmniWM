@@ -141,18 +141,26 @@ extension ShellVitreusControlsTests {
     func testSixTileAndSliderGeometryAndProviderState() throws {
         let widget = try fixture()
         let panel = try VitreusFixture.frame(widget, key: "drawer-content-controls")
-        XCTAssertEqual(panel.width, 312 * cu, accuracy: 0.001)
-        XCTAssertEqual(panel.height, 322 * cu, accuracy: 0.001)
+        XCTAssertEqual(panel.width, floatStored(312 * cu))
+        XCTAssertEqual(panel.height, floatStored(322 * cu))
         for (index, name) in ["wifi", "caffeine", "notifications", "bluetooth", "capture", "power"].enumerated() {
             let frame = try VitreusFixture.frame(widget, key: "controls-tile-" + name)
-            XCTAssertEqual(frame.width, 94 * cu, accuracy: 0.001)
-            XCTAssertEqual(frame.height, 72 * cu, accuracy: 0.001)
-            XCTAssertEqual(frame.minX - panel.minX, Double(12 + index % 3 * 97) * cu, accuracy: 0.001)
-            XCTAssertEqual(frame.minY - panel.minY, Double(index < 3 ? 22 : 98) * cu, accuracy: 0.001)
+            XCTAssertEqual(frame.width, floatStored(94 * cu))
+            XCTAssertEqual(frame.height, floatStored(72 * cu))
+            XCTAssertEqual(
+                frame.minX - panel.minX,
+                Double(12 + index % 3 * 97) * cu,
+                accuracy: .floatRounding(operations: 2, at: panel.maxX)
+            )
+            XCTAssertEqual(frame.minY - panel.minY, floatStored(Double(index < 3 ? 22 : 98) * cu))
         }
         for (name, center) in [("brightness", 186.0), ("microphone", 226), ("volume", 266)] {
             let frame = try VitreusFixture.frame(widget, key: "controls-" + name)
-            XCTAssertEqual(frame.midY - panel.minY, (center + 14) * cu, accuracy: 0.001)
+            XCTAssertEqual(
+                frame.midY - panel.minY,
+                (center + 14) * cu,
+                accuracy: .floatRounding(operations: 8, at: panel.maxY)
+            )
         }
         XCTAssertTrue(widget.strings().contains("Test Network"))
         XCTAssertTrue(widget.strings().contains("Test Headphones"))
@@ -184,7 +192,7 @@ extension ShellVitreusControlsTests {
         let slot = try VitreusFixture.element(widget, key: "controls-icon-wifi").slot
         try ShellLayerScene.engineQueue.sync {
             let layer = try XCTUnwrap(widget.surface.scene.layers[slot])
-            XCTAssertEqual(layer.shadowRadius, 2.4 * cu, accuracy: 0.001)
+            XCTAssertEqual(layer.shadowRadius, floatStored(2.4 * cu))
             XCTAssertEqual(layer.shadowOffset, .zero)
         }
     }
@@ -197,11 +205,11 @@ extension ShellVitreusControlsTests {
         XCTAssertFalse(has(widget, "controls-brightness"))
         XCTAssertEqual(try invoke(widget, "controls-display-settings"), ["brightness settings"])
         let panel = try VitreusFixture.frame(widget, key: "drawer-content-controls")
-        XCTAssertEqual(panel.height, 282 * cu, accuracy: 0.001)
+        XCTAssertEqual(panel.height, floatStored(282 * cu))
         XCTAssertEqual(
             try VitreusFixture.frame(widget, key: "controls-microphone").midY - panel.minY,
             200 * cu,
-            accuracy: 0.001
+            accuracy: .floatRounding(operations: 8, at: panel.maxY)
         )
         let input = try content(widget, "controls-microphone")
         XCTAssertEqual(input.pressAction, 0)
@@ -222,11 +230,11 @@ extension ShellVitreusControlsTests {
         XCTAssertEqual(try invoke(widget, "controls-mixer-toggle"), [])
         XCTAssertNotEqual(dependencies(widget) & ShellDataKey.audioApps.bit, 0)
         let panel = try VitreusFixture.frame(widget, key: "drawer-content-controls")
-        XCTAssertEqual(panel.height, 394 * cu, accuracy: 0.001)
+        XCTAssertEqual(panel.height, floatStored(394 * cu))
         let first = try VitreusFixture.frame(widget, key: "controls-app-test.music")
         let second = try VitreusFixture.frame(widget, key: "controls-app-test.browser")
-        XCTAssertEqual(first.width, 288 * cu, accuracy: 0.001)
-        XCTAssertEqual(second.minY - first.minY, 32 * cu, accuracy: 0.001)
+        XCTAssertEqual(first.width, floatStored(288 * cu))
+        XCTAssertEqual(second.minY - first.minY, 32 * cu, accuracy: .floatRounding(operations: 6, at: panel.maxY))
         XCTAssertEqual(try invoke(widget, "controls-app-mute-test.browser"), ["volume app test.browser mute"])
         let element = try VitreusFixture.element(widget, key: "controls-slider-veil-shape")
         XCTAssertNotEqual(widget.surface.layout.core.content(of: element).motion, 0)
@@ -315,7 +323,7 @@ extension ShellVitreusControlsTests {
         XCTAssertEqual(
             try VitreusFixture.frame(widget, key: "controls-awake-thumb").midY - panel.minY,
             248 * cu,
-            accuracy: 0.001
+            accuracy: .floatRounding(operations: 8, at: panel.maxY)
         )
         widget.set("awake") { ShellAwake(on: false, until: nil).write(into: &$0) }
         show(widget)
@@ -328,15 +336,33 @@ extension ShellVitreusControlsTests {
         widget.set("notifications") {
             ShellNotificationsData(state: "ready", items: [.object([
                 "id": .text(id), "bundle": .text("test.mail"), "title": .text("A message"),
-                "body": .text("A notification from the existing bridge")
-            ])]).write(into: &$0)
+                "body": .text("A notification from the existing bridge"), "date": .number(1000 - 2 * 3600)
+            ])], apps: [.object(["bundle": .text("test.mail"), "name": .text("Mail")])]).write(into: &$0)
         }
         XCTAssertEqual(try invoke(widget, "controls-tile-notifications"), ["notifications refresh"])
         XCTAssertTrue(has(widget, "controls-notification-" + id))
+        XCTAssertTrue(has(widget, "controls-notification-icon-" + id))
+        XCTAssertTrue(widget.strings().contains("Mail"))
+        XCTAssertTrue(widget.strings().contains("2 hr ago"))
+        XCTAssertEqual(try invoke(widget, "controls-notification-" + id), ["notifications open test.mail"])
         XCTAssertEqual(
             try invoke(widget, "controls-notification-dismiss-" + id),
             ["notifications dismiss test.mail " + id]
         )
+        let readOnly = "read-only-source"
+        let unsupportedBundle = "not a bundle"
+        XCTAssertFalse(ShellNotificationsCommand.validBundle(unsupportedBundle))
+        widget.set("notifications") {
+            ShellNotificationsData(state: "ready", items: [.object([
+                "id": .text(readOnly), "bundle": .text(unsupportedBundle), "title": .text("A message"),
+                "body": .text("A read-only source")
+            ])]).write(into: &$0)
+        }
+        show(widget)
+        XCTAssertTrue(has(widget, "controls-notification-" + readOnly))
+        XCTAssertFalse(has(widget, "controls-notification-dismiss-" + readOnly))
+        XCTAssertEqual(try content(widget, "controls-notification-" + readOnly).action, 0)
+        XCTAssertTrue(widget.strings().contains(unsupportedBundle))
         XCTAssertEqual(try invoke(widget, "controls-notifications-clear"), ["notifications dismiss-all"])
         XCTAssertEqual(try invoke(widget, "controls-notifications-focus"), ["focus settings"])
         widget.set("notifications") {

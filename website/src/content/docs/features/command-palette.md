@@ -20,6 +20,10 @@ The palette has six modes:
 
 `Tab` / `Shift + Tab` cycle forward or backward through the available modes.
 
+## Palette shortcuts
+
+**Unreleased — available when building from `main`.** While the palette is open, it reserves its own shortcuts in every mode: the mode keys above, `Cmd + Enter` and `Cmd + R` (reveal in Finder in Launcher and Files, like `Enter` in other modes), `Cmd + Y` (preview in Files), and the window mark chords. A global shortcut on one of these chords does not run while the palette is open and works again once it closes; Settings shows a note under that shortcut. Other global shortcuts, including the one that opens the palette, keep working while it is open.
+
 ## Navigating results
 
 - `Up` / `Down` move the selection. In Launcher and Files grids they move between rows; once results are focused, `Left` / `Right` move within a row.
@@ -34,7 +38,7 @@ Windows from macOS-hidden apps remain searchable and carry a **Hidden** badge; s
 
 ## Window marks
 
-In Windows mode, **Mark selected window** (`Control + Option + Shift + M`) names the selected result, and **Remove mark** (`Control + Option + Shift + R`) removes one of its marks. The buttons remain available if an enabled global shortcut uses either chord. Marks appear beside windows and match searches by name. Names are unique across windows and last until the window closes or OmniWM quits. Separate global set/remove actions default to **Unassigned** in [Settings > Keyboard Shortcuts](/guides/keyboard-shortcuts/#focus).
+In Windows mode, **Mark selected window** (`Control + Option + Shift + M`) names the selected result, and **Remove mark** (`Control + Option + Shift + R`) removes one of its marks. Marks appear beside windows and match searches by name. Names are unique across windows and last until the window closes or OmniWM quits. Separate global set/remove actions default to **Unassigned** in [Settings > Keyboard Shortcuts](/guides/keyboard-shortcuts/#focus).
 
 ## OmniWM commands
 
@@ -43,10 +47,6 @@ Commands mode lists OmniWM actions by category, including actions without a shor
 Select a compatible command and press `Enter` to run it. Commands that require a different layout remain visible with a dimmed row and cannot be run until that layout is active.
 
 ## Launcher
-
-:::note[Unreleased]
-Saved commands, scripts and CLI tool discovery are available when building from `main`. In v0.7.6, this mode is named Applications and searches applications.
-:::
 
 Launcher combines applications and saved commands or scripts. Its filters are **All**, **Apps**, **Saved**, and **CLI Tools**. All searches apps and saved entries together; automatically discovered CLI tools appear only in CLI Tools. Apps has the existing grid/list view and category filters.
 

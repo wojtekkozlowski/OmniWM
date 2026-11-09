@@ -17,6 +17,8 @@ extension ShellVitreusDeskTests {
 
     private static let slide = ShellMotion.spring(response: 0.424, bounce: 0.19)
     private static let glance = ShellMotion.ease(seconds: 0.14)
+    private static let darkContainerTone = 30.0
+    private static let acceptedTintCeiling = 32.0
 
     private func vitreusRoles() throws -> [String: String] {
         let names = Self.stock.map { "\"\($0.name)\"" }.joined(separator: ", ")
@@ -63,15 +65,24 @@ extension ShellVitreusDeskTests {
         return luminance > 216 / 24389 ? 116 * cbrt(luminance) - 16 : luminance * 24389 / 27
     }
 
+    private static func halfLevelToneChange(_ color: ShellRGBA) -> Double {
+        func shifted(_ levels: Double) -> Double {
+            tone(ShellRGBA(
+                red: color.red + levels / 255, green: color.green + levels / 255, blue: color.blue + levels / 255
+            ))
+        }
+        return max(shifted(0.5) - shifted(0), shifted(0) - shifted(-0.5))
+    }
+
     private static func assertMotion(
         _ motion: ShellMotion?, _ expected: ShellMotion, _ label: String, line: UInt = #line
     ) {
         switch (motion, expected) {
         case let (.spring(response, bounce)?, .spring(target, spring)):
-            XCTAssertEqual(response, target, accuracy: 0.0001, label, line: line)
-            XCTAssertEqual(bounce, spring, accuracy: 0.0001, label, line: line)
+            XCTAssertEqual(response, target, label, line: line)
+            XCTAssertEqual(bounce, spring, label, line: line)
         case let (.ease(seconds)?, .ease(target)):
-            XCTAssertEqual(seconds, target, accuracy: 0.0001, label, line: line)
+            XCTAssertEqual(seconds, target, label, line: line)
         default:
             XCTFail("\(label): \(String(describing: motion)) is not \(expected)", line: line)
         }
@@ -112,7 +123,15 @@ extension ShellVitreusDeskTests {
                     XCTAssertGreaterThanOrEqual(try color(name).contrast(glass), floor, "\(label) \(name)")
                 }
                 XCTAssertGreaterThanOrEqual(try color("onmint").contrast(color("mint")), 4.5, label)
-                XCTAssertEqual(Self.tone(tint), 30.5, accuracy: 1.5, label)
+                let tone = Self.tone(tint)
+                let rounding = Self.halfLevelToneChange(tint)
+                if scheme == .content || scheme == .fidelity {
+                    XCTAssertGreaterThanOrEqual(tone, Self.darkContainerTone - rounding, label)
+                    XCTAssertEqual(tone, tone.rounded(), accuracy: rounding, label)
+                    XCTAssertLessThanOrEqual(tone, Self.acceptedTintCeiling, label)
+                } else {
+                    XCTAssertEqual(tone, Self.darkContainerTone, accuracy: rounding, label)
+                }
                 XCTAssertLessThan(try color("panel").luminance, tint.luminance, label)
                 XCTAssertLessThan(try color("deep").luminance, tint.luminance, label)
                 guard scheme == .tonalSpot else { continue }
@@ -136,12 +155,12 @@ extension ShellVitreusDeskTests {
         let paint = layout.core.paint(of: glass)
         for (color, role, alpha) in [(paint.fill, ShellRole.secondaryContainer, 0.36), (paint.shadow, .shadow, 0.24)] {
             XCTAssertEqual(color.role & 0xFF, UInt16(role.rawValue + 1), "\(role)")
-            XCTAssertEqual(Double(color.role >> 8) / 255, alpha, accuracy: 0.003, "\(role)")
+            XCTAssertEqual(Double(color.role >> 8) / 255, (alpha * 255).rounded() / 255, "\(role)")
         }
         XCTAssertEqual(paint.shadowRadius, 20)
         let recipe = try XCTUnwrap(ShellGlassRecipe(widget.text.string(layout.core.content(of: glass).text)))
         XCTAssertEqual(recipe.shadowOffset, CGPoint(x: 0, y: 7))
-        XCTAssertEqual(recipe.rim, 0.1, accuracy: 1e-6)
+        XCTAssertEqual(recipe.rim, 0.1)
         XCTAssertFalse(recipe.flat)
         XCTAssertEqual(recipe.light, CGPoint(x: -1, y: 0))
     }
@@ -162,9 +181,9 @@ extension ShellVitreusDeskTests {
             )
             Self.assertMotion(surface.animation(for: label)?.motion, Self.slide, name)
             XCTAssertEqual(layout.core.content(of: label).color.role & 0xFF, chosen ? border : ink, name)
-            XCTAssertEqual(Double(layout.core.paint(of: label).opacity), chosen ? 1 : 0.92, accuracy: 0.001, name)
+            XCTAssertEqual(Double(layout.core.paint(of: label).opacity), floatStored(chosen ? 1 : 0.92), name)
             XCTAssertEqual(
-                Double(layout.core.paint(of: zone).opacity), chosen ? 1 : 0.62 / 0.92, accuracy: 0.001, name
+                Double(layout.core.paint(of: zone).opacity), floatStored(chosen ? 1 : 0.62 / 0.92), name
             )
         }
         for (name, chosen) in [("tab-focus", true), ("tab-pad", false), ("chip-30", true), ("chip-15", false)] {
@@ -191,8 +210,8 @@ extension ShellVitreusDeskTests {
         XCTAssertEqual(idle.content.action, 0)
         let button = try VitreusFixture.frame(widget, key: "reset")
         let arc = try VitreusFixture.frame(widget, key: "reset-arc")
-        XCTAssertEqual(arc.midX, button.midX - 18 * du, accuracy: 0.01)
-        XCTAssertEqual(arc.midY, button.midY + du, accuracy: 0.01)
+        XCTAssertEqual(arc.midX, button.midX - 18 * du, accuracy: CGFloat.floatRounding(operations: 8, at: button.midX))
+        XCTAssertEqual(arc.midY, button.midY + du, accuracy: CGFloat.floatRounding(operations: 6, at: arc.midY))
         let spin = try VitreusFixture.element(widget, key: "reset-arc")
         Self.assertMotion(surface.animation(for: spin)?.motion, Self.glance, "arc")
         Self.assertMotion(ShellWidgetSurface.motion(of: idle.content, hover: true), Self.glance, "hover")
@@ -209,7 +228,7 @@ extension ShellVitreusDeskTests {
         let busy = try reset()
         XCTAssertNotEqual(busy.content.action, 0)
         for state in [idle, busy] {
-            XCTAssertEqual(state.content.pressScale, 0.92, accuracy: 1e-6)
+            XCTAssertEqual(state.content.pressScale, 0.92)
             Self.assertMotion(
                 surface.animation(for: state.handle, press: true)?.motion,
                 .spring(response: 0.363, bounce: 0.65),

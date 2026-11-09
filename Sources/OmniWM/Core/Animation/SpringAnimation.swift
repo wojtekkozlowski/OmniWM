@@ -91,14 +91,14 @@ final class SpringAnimation {
     private(set) var from: Double
     private(set) var target: Double
     private let initialVelocity: Double
-    private var startTime: TimeInterval
+    private(set) var startTime: TimeInterval
     private var awaitsFirstTick: Bool
     private var latestTickTime: TimeInterval = -.infinity
     let config: SpringConfig
     private let displayRefreshRate: Double
 
     private var displacement: Double
-    private var duration: TimeInterval
+    private(set) var duration: TimeInterval
 
     init(
         from: Double,

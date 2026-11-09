@@ -132,13 +132,13 @@ extension ShellVitreusDeskTests {
     private func assertGlass(_ probe: VitreusProbe, envelope rect: CGRect, du: CGFloat) throws {
         let label = "\(probe.scale)x"
         let bounds = probe.bounds()
-        let tolerance = 1 / CGFloat(probe.scale)
+        let backingPixel = 1 / CGFloat(probe.scale)
         for (value, target) in [(bounds.minX, rect.minX), (bounds.minY, rect.minY), (bounds.maxY, rect.maxY)] {
-            XCTAssertEqual(value, target, accuracy: tolerance, label)
+            XCTAssertEqual(value, target, accuracy: backingPixel, label)
         }
         let edge = min(probe.crop.maxX, 1920)
-        XCTAssertGreaterThanOrEqual(bounds.maxX, edge - tolerance, label)
-        let gap = Array(stride(from: rect.maxX + tolerance / 2, to: edge, by: tolerance))
+        XCTAssertGreaterThanOrEqual(bounds.maxX, edge - backingPixel, label)
+        let gap = Array(stride(from: rect.maxX + backingPixel / 2, to: edge, by: backingPixel))
         XCTAssertTrue(gap.allSatisfy { probe.pixel(probe.twin, $0, rect.midY)[3] > 8 }, label)
         let band = 2 * 35.1 + 1920 - rect.maxX + 1
         let neck = gap.filter { $0 > rect.maxX + 1 }.compactMap { probe.span(column: $0) }
@@ -168,7 +168,8 @@ extension ShellVitreusDeskTests {
         let container = widget.surface.scene.container
         let body = try VitreusFixture.body(widget)
         let probes = try ShellLayerScene.engineQueue.sync {
-            guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+            guard body.nativeAvailable
+            else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
             container.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
             return try [(CGRect(x: 0, y: 80, width: 1920, height: 1000), 1), (rect.insetBy(dx: -40, dy: -40), 2)]
                 .map { crop, scale in
@@ -186,8 +187,8 @@ extension ShellVitreusDeskTests {
 
     private nonisolated static func assertSpring(_ motion: ShellMotion?, _ response: Double, _ bounce: Double) {
         guard case let .spring(actual, spring)? = motion else { return XCTFail("\(String(describing: motion))") }
-        XCTAssertEqual(actual, response, accuracy: 0.0001)
-        XCTAssertEqual(spring, bounce, accuracy: 0.0001)
+        XCTAssertEqual(actual, response)
+        XCTAssertEqual(spring, bounce)
     }
 
     func testOpeningTheDeskRevealsTheGlassAndDelaysOnlyTheTabBandAndSections() throws {
@@ -209,7 +210,7 @@ extension ShellVitreusDeskTests {
             for (value, target) in [
                 (drawn.minX, rect.minX), (drawn.minY, rect.minY), (drawn.width, rect.width), (drawn.height, rect.height)
             ] {
-                XCTAssertEqual(value, target, accuracy: 0.01)
+                XCTAssertEqual(value, floatStored(target))
             }
             XCTAssertNotNil(scene.presence.reveals[shape.slot])
             XCTAssertEqual(scene.shapeTracks.follows[shape.slot]?.radius, .scaled)
@@ -219,11 +220,11 @@ extension ShellVitreusDeskTests {
             for (slot, response) in zip(slots[0 ... 3], [0.360, 0.530, 0.643, 0.738]) {
                 let rise = try XCTUnwrap(scene.presence.appearances[slot])
                 XCTAssertEqual(rise.opacity, 0)
-                XCTAssertEqual(rise.offset.y, 12 * du, accuracy: 0.01)
-                XCTAssertEqual(rise.delay, 0.2, accuracy: 1e-6)
+                XCTAssertEqual(rise.offset.y, 12 * du)
+                XCTAssertEqual(rise.delay, 0.2)
                 Self.assertSpring(rise.animation?.motion, response, 0)
                 let fall = try XCTUnwrap(scene.presence.departures[slot])
-                XCTAssertEqual(fall.offset.y, 12 * du, accuracy: 0.01)
+                XCTAssertEqual(fall.offset.y, 12 * du)
                 Self.assertSpring(fall.animation?.motion, 0.076, 0)
             }
             XCTAssertNil(scene.presence.appearances[slots[4]])
@@ -262,7 +263,7 @@ extension ShellVitreusDeskTests {
             let fall = try XCTUnwrap(departures
                 .first { $0.slot == section.slot && $0.key == ShellLayerScene.departureKey })
             XCTAssertEqual(fall.layer.opacity, 0)
-            XCTAssertEqual(fall.layer.transform.m42, 12 * du, accuracy: 0.01)
+            XCTAssertEqual(fall.layer.transform.m42, 12 * du, accuracy: .floatRounding(operations: 2, at: 12 * du))
             XCTAssertNotNil(fall.layer.animation(forKey: ShellLayerScene.departureKey))
         }
         withExtendedLifetime(host.renderer) {}
@@ -276,7 +277,8 @@ extension ShellVitreusDeskTests {
         func measure() throws -> VitreusProbe {
             let body = try VitreusFixture.body(widget)
             return try ShellLayerScene.engineQueue.sync {
-                guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+                guard body.nativeAvailable
+                else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
                 container.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
                 let full = try Self.offscreen(container, crop: crop, scale: 1)
                 body.sdfLayers[0].isHidden = true
@@ -298,23 +300,24 @@ extension ShellVitreusDeskTests {
         VitreusFixture.drop(widget, at: end)
         XCTAssertNil(widget.surface.manipulation)
         let rect = try VitreusFixture.frame(widget, key: "desk")
-        XCTAssertEqual(rect.width / home.width, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(rect.width / home.width, 0.5, accuracy: .floatRounding(operations: 5, at: 0.5))
         let rest = try measure().edges()
         for (before, after) in [
             (drag.card.minX, rest.card.minX), (drag.card.maxX, rest.card.maxX), (drag.card.minY, rest.card.minY),
             (drag.card.maxY, rest.card.maxY)
         ] {
-            XCTAssertEqual(before, after, accuracy: 1)
+            XCTAssertEqual(before, after)
         }
-        XCTAssertEqual(rest.card.minX, rect.minX, accuracy: 1.5)
+        let backingPixel = 1 / widget.surface.scale
+        XCTAssertEqual(rest.card.minX, rect.minX, accuracy: backingPixel)
         XCTAssertGreaterThanOrEqual(rest.card.maxX, 1920 - 1)
-        XCTAssertEqual(rest.card.midY, rect.midY, accuracy: 1.5)
-        XCTAssertEqual(rest.card.height, rect.height, accuracy: 3)
+        XCTAssertEqual(rest.card.midY, rect.midY, accuracy: backingPixel)
+        XCTAssertEqual(rest.card.height, rect.height, accuracy: 2 * backingPixel)
         for (before, after) in [
             (drag.below, rest.below), (drag.above, rest.above), (drag.left, rest.left), (drag.right, rest.right),
             (drag.rim, rest.rim)
         ] {
-            XCTAssertEqual(before, after, accuracy: 1)
+            XCTAssertEqual(before, after)
         }
         XCTAssertGreaterThan(rest.below, rest.above)
         print("Vitreus scale-commit probe at s 0.5, dragging: \(drag.summary)")
@@ -346,7 +349,7 @@ extension ShellVitreusDeskTests {
         crop: CGRect,
         at time: CFTimeInterval
     ) throws -> CGRect {
-        guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+        guard body.nativeAvailable else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         body.sdfLayers[0].isHidden = true
@@ -394,21 +397,23 @@ extension ShellVitreusDeskTests {
         }
         let settled = try silhouette(at: plan.end + 0.1)
         let rim = (minX: settled.minX - rect.minX, minY: settled.minY - rect.minY, maxY: settled.maxY - rect.maxY)
-        XCTAssertTrue([rim.minX, rim.minY, rim.maxY].allSatisfy { abs($0) <= 2 }, "\(rim)")
+        XCTAssertTrue([rim.minX, rim.minY, rim.maxY].allSatisfy { abs($0) <= ShellOffscreenRenderer.pixel }, "\(rim)")
         XCTAssertGreaterThanOrEqual(settled.maxX, 1920 - 1, "\(settled)")
         let time = plan.begin + 0.084
-        let state = plan.state(at: time)
-        let expected = morph.shape(
-            CGRect(origin: .zero, size: rect.size), radius: 35.1, progress: state.progress, velocity: state.velocity
-        ).rect.offsetBy(dx: rect.minX, dy: rect.minY)
+        let expected = plan.keyframed(at: time) { keyframe in
+            let state = plan.state(at: keyframe)
+            return morph.shape(
+                CGRect(origin: .zero, size: rect.size), radius: 35.1, progress: state.progress, velocity: state.velocity
+            ).rect.offsetBy(dx: rect.minX, dy: rect.minY)
+        }
         let drawn = try silhouette(at: time)
         let right = scene.container.masksToBounds ? min(expected.maxX - rim.minX, 1920) : expected.maxX - rim.minX
-        XCTAssertEqual(drawn.minX, expected.minX + rim.minX, accuracy: 1)
-        XCTAssertEqual(drawn.maxX, right, accuracy: 1)
-        XCTAssertEqual(drawn.minY, expected.minY + rim.minY, accuracy: 1)
-        XCTAssertEqual(drawn.maxY, expected.maxY + rim.maxY, accuracy: 1)
+        XCTAssertEqual(drawn.minX, expected.minX + rim.minX, accuracy: ShellOffscreenRenderer.pixel)
+        XCTAssertEqual(drawn.maxX, right, accuracy: ShellOffscreenRenderer.pixel)
+        XCTAssertEqual(drawn.minY, expected.minY + rim.minY, accuracy: ShellOffscreenRenderer.pixel)
+        XCTAssertEqual(drawn.maxY, expected.maxY + rim.maxY, accuracy: ShellOffscreenRenderer.pixel)
         XCTAssertGreaterThan(expected.maxX, rect.maxX + 4)
-        print("Vitreus reveal probe at 84 ms: p \(state.progress) drawn \(drawn) sampler \(expected)")
+        print("Vitreus reveal probe at 84 ms: p \(plan.state(at: time).progress) drawn \(drawn) keyframes \(expected)")
         withExtendedLifetime(host.renderer) {}
     }
 }

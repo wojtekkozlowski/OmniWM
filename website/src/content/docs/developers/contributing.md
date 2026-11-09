@@ -160,7 +160,7 @@ Every Swift source and test file starts with the two-line GPL-2.0 header enforce
 
 Use focused regression tests for changed behavior. Runtime changes require the full serial `swift test` suite, and changes affecting concurrency also require `swift test --parallel`. Environment-dependent live tests remain opt-in. For motion, focus, layout, and other visible behavior, also describe the manual checks you performed.
 
-CI takes Fish and Nushell from the flake to run the native CLI completion tests. For the same coverage locally, run `swift test` inside `nix develop`; tests for a missing shell are skipped.
+CI takes Fish and Nushell from the flake to run the native CLI completion tests. For the same coverage locally, run `swift test` inside `nix develop`; tests fail with a message if a shell is missing.
 
 For changes to setup, packaging, development installation, or related tooling, also run `make test-dev-tools`. This runs the Python development-tooling tests and is included in CI's **Tooling** job.
 
@@ -182,7 +182,7 @@ Before adding the first translation for a new language, translate every desktop 
 
 Website changes use the checks in [Website Development](/developers/website/): `npm run reference:check`, `npm run check`, and `npm run build` from `website/`. Small documentation-only changes do not need app builds or Swift tests.
 
-GitHub's **OmniWM CI** workflow reports **Tooling** (flake check, formatting, lint, generated IPC files and `make test-dev-tools`), **Verify** (localization and build) and **Tests** (the serial Swift suite) separately. It doesn't run when a change only touches `docs/`, `website/` or top level Markdown files; website changes get the **Website** workflow instead. On a pull request that only changes Python under `Scripts/` or `Tests/DevToolingTests/` (with or without docs), **Tests** is skipped, since **Tooling** already tests those. Tests are initially advisory while the hosted environment is established; a failing test still needs an explanation. On a first contribution, a maintainer may need to [approve the workflow run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks) before checks start. A pending approval does not mean you did something wrong.
+GitHub's **OmniWM CI** workflow reports **Tooling** (flake check, formatting, lint, generated IPC files and `make test-dev-tools`), **Verify** (`make arc-audit`, which fails on any retain, release or allocation in the exercised `OmniWMShellCore` workload, then localization and build) and **Tests** (the serial Swift suite) separately. It doesn't run when a change only touches `docs/`, `website/` or top level Markdown files; website changes get the **Website** workflow instead. On a pull request that only changes Python under `Scripts/` or `Tests/DevToolingTests/` (with or without docs), **Tests** is skipped, since **Tooling** already tests those. Tests are initially advisory while the hosted environment is established; a failing test still needs an explanation. On a first contribution, a maintainer may need to [approve the workflow run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks) before checks start. A pending approval does not mean you did something wrong.
 
 ## Troubleshooting
 

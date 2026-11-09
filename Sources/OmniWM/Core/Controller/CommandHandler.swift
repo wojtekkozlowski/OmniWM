@@ -102,12 +102,16 @@ final class CommandHandler {
         case let .windowMark(action):
             return performWindowMarkAction(action, for: controller.workspaceManager.nativeManagedFocusToken)
         case let .presentation(action): return perform(action, controller: controller)
-        case let .media(action):
-            perform(action, controller: controller)
+        case let .media(action): perform(action, controller: controller)
         case let .keyboardMode(command):
             return controller.performKeyboardModeCommand(command)
         case let .shellToggle(name):
             return controller.workspaceBarManager.toggleShell(name) ? .executed : .notFound
+        case let .shellAppOpen(appID):
+            return controller.shellAppWindowManager.open(appID) ? .executed : .notFound
+        case let .shellAppNewWindow(appID):
+            return controller.shellAppWindowManager.newWindow(appID) ? .executed : .notFound
+        case let .openApp(bundleID): return openApp(bundleID, controller: controller)
         }
         return .executed
     }
@@ -225,21 +229,16 @@ final class CommandHandler {
            let entry = controller.workspaceManager.entry(for: token),
            !controller.workspaceManager.isWindowSuppressedByMacOS(entry.token)
         {
-            let currentState = isFullscreen(entry.axRef)
-            if currentState {
-                applyNativeFullscreenExit(
-                    token,
-                    axRef: entry.axRef,
-                    controller: controller,
-                    setter: setFullscreen
-                )
+            guard let axRef = entry.axRef else { return }
+            if isFullscreen(axRef) {
+                applyNativeFullscreenExit(token, axRef: axRef, controller: controller, setter: setFullscreen)
                 return
             }
 
             guard controller.workspaceManager.requestNativeFullscreenEnter(token, in: entry.workspaceId) else {
                 return
             }
-            guard setFullscreen(entry.axRef, true) else {
+            guard setFullscreen(axRef, true) else {
                 controller.workspaceManager.restoreNativeFullscreenRecord(for: token)
                 return
             }
@@ -257,6 +256,7 @@ final class CommandHandler {
             ?? frontmostPid.flatMap { controller.axEventHandler.focusedWindowToken(for: $0) }
         guard let token = controller.workspaceManager.nativeFullscreenCommandTarget(frontmostToken: frontmostToken),
               let entry = controller.workspaceManager.entry(for: token),
+              let axRef = entry.axRef,
               !controller.workspaceManager.isWindowSuppressedByMacOS(entry.token)
         else {
             return
@@ -264,7 +264,7 @@ final class CommandHandler {
 
         applyNativeFullscreenExit(
             token,
-            axRef: entry.axRef,
+            axRef: axRef,
             controller: controller,
             setter: setFullscreen
         )
@@ -317,6 +317,7 @@ final class CommandHandler {
 
         configs[index] = configs[index].with(layoutType: newLayout)
         controller.settings.workspaces.configurations = configs
+        controller.refreshStatusBar()
         controller.layoutRefreshController.requestRelayout(reason: .workspaceLayoutToggled)
         if let ipcApplicationBridge = controller.ipcApplicationBridge {
             Task {
@@ -371,5 +372,21 @@ extension CommandHandler {
              .staleMark:
             .windowActionFailed
         }
+    }
+
+    private func openApp(_ bundleID: String, controller: WMController) -> ExternalCommandResult {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return .notFound
+        }
+        controller.commandPaletteController.actionExecutor.perform(.openApplication(
+            controller,
+            LauncherApplicationResult(
+                bundleURL: url,
+                bundleIdentifier: bundleID,
+                displayName: FileManager.default.displayName(atPath: url.path)
+            ),
+            ""
+        ))
+        return .executed
     }
 }

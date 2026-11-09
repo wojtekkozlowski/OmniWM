@@ -505,7 +505,8 @@ final class SettingsMigrationTests: XCTestCase {
     }
 
     func testVersionOneFixtureAddsCurrentBindingsAndPreservesCustomDataByID() throws {
-        let result = try SettingsTOMLCodec.decodeForLoad(legacyFixtureData(named: "v0.6.4-custom"))
+        let originalData = try legacyFixtureData(named: "v0.6.4-custom")
+        let result = try SettingsTOMLCodec.decodeForLoad(originalData)
         let migration = try XCTUnwrap(result.migration)
         let migratedData = try XCTUnwrap(result.migratedData)
 
@@ -560,18 +561,16 @@ final class SettingsMigrationTests: XCTestCase {
         XCTAssertEqual(rule.minWidth, 720)
         XCTAssertEqual(rule.minHeight, 480)
 
-        let actionsAddedAfterVersionFour: Set<String> = [
-            "toggleFloatingFocus", "volumeUp", "volumeDown", "volumeMute", "mediaPlayPause", "mediaNext",
-            "mediaPrevious", "openCommandPalette.windows", "openCommandPalette.menu",
-            "openCommandPalette.clipboard", "openCommandPalette.commands", "openCommandPalette.applications",
-            "openCommandPalette.files", "toggleShortcutPause", "beginPrefix", "toggleWindowMode",
-            "exitKeyboardMode"
-        ]
-        XCTAssertEqual(
-            hotkeyIDs(in: migratedData),
-            HotkeyBindingRegistry.defaults().map(\.id).filter { !actionsAddedAfterVersionFour.contains($0) }
-        )
-        for id in actionsAddedAfterVersionFour {
+        let currentIDs = HotkeyBindingRegistry.defaults().map(\.id)
+        let renamedIDs = Dictionary(uniqueKeysWithValues: expectedVersionFiveMappings.map {
+            ($0.previousID, $0.currentID)
+        })
+        let persistedIDs = Set(hotkeyIDs(in: originalData).map { renamedIDs[$0] ?? $0 })
+            .union(expectedVersionTwoHotkeyIDs)
+            .union(expectedVersionFourHotkeyIDs)
+        XCTAssertEqual(Set(hotkeyIDs(in: migratedData)), persistedIDs)
+        XCTAssertEqual(hotkeyIDs(in: migratedData), currentIDs.filter { persistedIDs.contains($0) })
+        for id in Set(currentIDs).subtracting(persistedIDs) {
             XCTAssertEqual(hotkey(id, in: result.export)?.binding, .unassigned, id)
         }
         let markerSections = hotkeySections(in: migratedData).filter {
@@ -1063,14 +1062,18 @@ final class SettingsMigrationTests: XCTestCase {
         persistence.setExternalChangeHandler { outcome in
             outcomes.append(outcome)
         }
+        let selfWriteProcessed = expectation(description: "Process a native event after the canonical self-write")
+        selfWriteProcessed.assertForOverFulfill = false
+        var migrationEventProcessed = false
+        persistence.observation.onEventProcessed = { _ in
+            if migrationEventProcessed { selfWriteProcessed.fulfill() }
+            migrationEventProcessed = !outcomes.isEmpty
+        }
+        defer { persistence.observation.onEventProcessed = nil }
         let legacy = try legacyFixtureData(named: "v0.6.3-custom")
 
         try legacy.write(to: settingsURL(in: fixture), options: .atomic)
-        for _ in 0 ..< 200 {
-            if !outcomes.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try await Task.sleep(for: .milliseconds(200))
+        await fulfillment(of: [selfWriteProcessed], timeout: failureBound)
 
         XCTAssertEqual(outcomes.count, 1)
         let outcome = try XCTUnwrap(outcomes.only)
@@ -1289,10 +1292,8 @@ final class SettingsMigrationTests: XCTestCase {
             with: "schemaVersion = 6"
         ).utf8)
 
-        try future.write(to: settingsURL(in: fixture), options: .atomic)
-        for _ in 0 ..< 200 {
-            if settings.settingsWritesBlocked { break }
-            try await Task.sleep(for: .milliseconds(10))
+        try await expectProcessedEdit(on: persistence, until: { settings.settingsWritesBlocked }) {
+            try future.write(to: settingsURL(in: fixture), options: .atomic)
         }
 
         XCTAssertTrue(settings.settingsWritesBlocked)
@@ -1300,16 +1301,16 @@ final class SettingsMigrationTests: XCTestCase {
         XCTAssertEqual(appliedReloads, 0)
 
         let malformed = Data("[general\nmalformed".utf8)
-        try malformed.write(to: settingsURL(in: fixture), options: .atomic)
-        for _ in 0 ..< 200 {
-            if !settings.settingsWritesBlocked,
-               let notice = settings.configNotice,
-               case .invalidRejected = notice
-            {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await expectProcessedEdit(
+            on: persistence,
+            until: {
+                guard !settings.settingsWritesBlocked, case .invalidRejected = settings.configNotice else {
+                    return false
+                }
+                return true
+            },
+            after: { try malformed.write(to: settingsURL(in: fixture), options: .atomic) }
+        )
 
         XCTAssertFalse(settings.settingsWritesBlocked)
         guard let notice = settings.configNotice, case .invalidRejected = notice else {
@@ -1378,7 +1379,7 @@ final class SettingsMigrationTests: XCTestCase {
     }
 
     private var expectedVersionFourHotkeyIDs: Set<String> {
-        SettingsTOMLMigration.hotkeyIDsAddedInVersionFour
+        ["setWindowMark", "removeWindowMark"]
     }
 
     private var expectedVersionFiveMappings: [SettingsHotkeyMapping] {
@@ -1537,6 +1538,22 @@ final class SettingsMigrationTests: XCTestCase {
     @MainActor
     private func makePersistence(in fixture: Fixture) -> SettingsFilePersistence {
         SettingsFilePersistence(directory: fixture.configDirectory, startWatching: false, deferSaves: false)
+    }
+
+    @MainActor
+    private func expectProcessedEdit(
+        on persistence: SettingsFilePersistence,
+        until ready: @escaping @MainActor () -> Bool,
+        after edit: () throws -> Void
+    ) async throws {
+        let processed = expectation(description: "Process the native event for the external edit")
+        processed.assertForOverFulfill = false
+        persistence.observation.onEventProcessed = { _ in
+            if ready() { processed.fulfill() }
+        }
+        defer { persistence.observation.onEventProcessed = nil }
+        try edit()
+        await fulfillment(of: [processed], timeout: failureBound)
     }
 
     private func settingsURL(in fixture: Fixture) -> URL {

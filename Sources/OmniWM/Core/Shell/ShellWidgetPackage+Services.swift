@@ -83,6 +83,10 @@ extension ShellWidgetPackage {
                         in: script
                     )
                 }
+            case OMNI_SERVICE_WINDOW:
+                if !request.cancelled {
+                    enqueueWindow(id, origin: desktopOrigin(request, in: script), value: value, in: script)
+                }
             case OMNI_SERVICE_RESOURCE:
                 enqueueResource(id, component: component, value: value, cancelled: request.cancelled, in: script)
             case OMNI_SERVICE_CONFIG:
@@ -210,7 +214,7 @@ extension ShellWidgetPackage {
             guard omni_vm_message_origin(script.vm, OMNI_MESSAGE_REQUEST, index, &owner, &display) else { continue }
             let bar = script.instances.first { omni_instance_display_id($0.value) == display }?.key
             requests.append(ShellWidgetScriptRequest(
-                bar: bar, text: message(OMNI_MESSAGE_REQUEST, index), owner: ShellServiceOwner(owner)
+                bar: bar?.bar, text: message(OMNI_MESSAGE_REQUEST, index), owner: ShellServiceOwner(owner)
             ))
         }
         omni_vm_clear_messages(script.vm)

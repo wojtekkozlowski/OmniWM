@@ -50,6 +50,23 @@ final class ObservedSizePackingHintTests: XCTestCase {
         XCTAssertEqual(fixture.controller.niriLayoutHandler.moveWindow(direction: .left), .atWorkspaceEdge)
     }
 
+    func testDirectionalMoveJoinsTabbedNeighborWhenStackingDisabled() throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        fixture.controller.settings.niri.moveWindowStacksIntoColumn = false
+        let engine = try XCTUnwrap(fixture.controller.niriEngine)
+        let tabbedColumn = try XCTUnwrap(engine.columns(in: fixture.workspaceId).first)
+        fixture.controller.workspaceManager.withEngineMutationScope(in: fixture.workspaceId) {
+            tabbedColumn.displayMode = .tabbed
+        }
+
+        XCTAssertEqual(fixture.controller.niriLayoutHandler.moveWindow(direction: .left), .movedWithinWorkspace)
+        XCTAssertEqual(engine.columns(in: fixture.workspaceId).count, 1)
+        XCTAssertTrue(engine.columns(in: fixture.workspaceId).first === tabbedColumn)
+        XCTAssertEqual(Set(tabbedColumn.windowNodes.map(\.token)), Set(fixture.tokens))
+        XCTAssertTrue(tabbedColumn.isTabbed)
+    }
+
     func testDirectionalMoveKeepsHiddenSiblingInMovedColumnWhenStackingDisabled() throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
@@ -116,8 +133,8 @@ final class ObservedSizePackingHintTests: XCTestCase {
                 let node = try XCTUnwrap(engine.findNode(for: token, in: fixture.workspaceId))
                 XCTAssertEqual(node.constraints.minSize.height, 100)
                 XCTAssertEqual(node.packingHints, evidence.hints)
-                XCTAssertEqual(try XCTUnwrap(frames[token]).height, columnHeight, accuracy: 0.01)
-                let window = try XCTUnwrap(controller.workspaceManager.entry(for: token)).axRef
+                XCTAssertEqual(try XCTUnwrap(frames[token]).height, columnHeight)
+                let window = try XCTUnwrap(controller.workspaceManager.entry(for: token)?.axRef)
                 XCTAssertNil(WindowAdmissionTestSupport.frameRequest(
                     controller.axManager.frameLedger,
                     pid: token.pid,
@@ -133,7 +150,7 @@ final class ObservedSizePackingHintTests: XCTestCase {
             let stacked = try rebuild(fixture)
             let first = try XCTUnwrap(stacked[fixture.tokens[0]])
             let second = try XCTUnwrap(stacked[fixture.tokens[1]])
-            XCTAssertEqual(first.height + second.height + 3 * 3, workingHeight, accuracy: 0.01)
+            XCTAssertEqual(first.height + second.height + 3 * 3, workingHeight)
             XCTAssertFalse(first.intersects(second))
         }
     }
@@ -173,7 +190,7 @@ final class ObservedSizePackingHintTests: XCTestCase {
         let seeded = ObservedSizeEvidence(minSize: CGSize(width: 1, height: workingHeight))
         XCTAssertTrue(controller.workspaceManager.setObservedSizeEvidence(seeded, for: token))
         let target = try XCTUnwrap(fixture.frames[token])
-        let window = try XCTUnwrap(controller.workspaceManager.entry(for: token)).axRef
+        let window = try XCTUnwrap(controller.workspaceManager.entry(for: token)?.axRef)
         let stale = AXWindowRef(element: AXUIElementCreateApplication(token.pid + 50), windowId: token.windowId)
 
         for (label, expectedWindow, components, observed) in [
@@ -212,23 +229,23 @@ final class ObservedSizePackingHintTests: XCTestCase {
         let usable = workingHeight - 3 * 3
 
         var frames = try rebuild(fixture)
-        XCTAssertEqual(try XCTUnwrap(frames[hinted]).height, usable / 2, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frames[hinted]).height, usable / 2)
 
         XCTAssertTrue(controller.workspaceManager.setObservedSizeEvidence(
             ObservedSizeEvidence(hints: ObservedPackingHints(height: ObservedAxisHint(requested: 770, observed: 780))),
             for: hinted
         ))
         frames = try rebuild(fixture)
-        XCTAssertEqual(try XCTUnwrap(frames[hinted]).height, 780, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(frames[other]).height, usable - 780, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frames[hinted]).height, 780)
+        XCTAssertEqual(try XCTUnwrap(frames[other]).height, usable - 780)
 
         XCTAssertTrue(controller.workspaceManager.setObservedSizeEvidence(
             ObservedSizeEvidence(hints: ObservedPackingHints(height: ObservedAxisHint(requested: 800, observed: 810))),
             for: hinted
         ))
         frames = try rebuild(fixture)
-        XCTAssertEqual(try XCTUnwrap(frames[hinted]).height, usable / 2, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(frames[other]).height, usable / 2, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frames[hinted]).height, usable / 2)
+        XCTAssertEqual(try XCTUnwrap(frames[other]).height, usable / 2)
     }
 
     func testDiscardedWidthHintResetsCachedColumnWidth() throws {
@@ -246,11 +263,11 @@ final class ObservedSizePackingHintTests: XCTestCase {
             for: token
         ))
         var frames = try rebuild(fixture)
-        XCTAssertEqual(try XCTUnwrap(frames[token]).width, initialWidth + 8, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frames[token]).width, initialWidth + 8)
 
         XCTAssertTrue(controller.workspaceManager.setObservedSizeEvidence(ObservedSizeEvidence(), for: token))
         frames = try rebuild(fixture)
-        XCTAssertEqual(try XCTUnwrap(frames[token]).width, initialWidth, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(frames[token]).width, initialWidth)
     }
 
     func testDiagnosticsReportListsObservedSizing() throws {
@@ -274,7 +291,7 @@ final class ObservedSizePackingHintTests: XCTestCase {
     private func learnBoundedHeightGrowth(for token: WindowToken, in fixture: Fixture) throws {
         let controller = fixture.controller
         let axManager = controller.axManager
-        let window = try XCTUnwrap(controller.workspaceManager.entry(for: token)).axRef
+        let window = try XCTUnwrap(controller.workspaceManager.entry(for: token)?.axRef)
         let target = try XCTUnwrap(fixture.frames[token])
         let observed = CGRect(x: target.minX, y: target.minY - 6, width: target.width, height: target.height + 6)
         let first = try XCTUnwrap(WindowAdmissionTestSupport.frameRequest(
@@ -296,7 +313,7 @@ final class ObservedSizePackingHintTests: XCTestCase {
 
     private func confirmFullWrite(for token: WindowToken, in fixture: Fixture) throws {
         let axManager = fixture.controller.axManager
-        let window = try XCTUnwrap(fixture.controller.workspaceManager.entry(for: token)).axRef
+        let window = try XCTUnwrap(fixture.controller.workspaceManager.entry(for: token)?.axRef)
         let target = try XCTUnwrap(fixture.frames[token])
         axManager.forceApplyNextFrame(for: token.windowId)
         let request = try XCTUnwrap(WindowAdmissionTestSupport.frameRequest(

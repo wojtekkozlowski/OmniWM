@@ -25,15 +25,18 @@ extension LayoutRefreshController {
         reason: HideReason,
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext]? = nil,
         animationTick: Bool = false,
+        trustsKnownFrames: Bool = false,
         preserveWorkspaceInactive: Bool = true,
         observedFrame: CGRect? = nil
     ) -> HideOperationResolution {
         guard let controller else { return .unavailable }
         var resolvedFrame = observedFrame
+            ?? (animationTick ? controller.axManager.lastAppliedFrame(for: entry.windowId) : nil)
+            ?? (trustsKnownFrames ? controller.axManager.knownFrame(for: entry.windowId) : nil)
             ?? fastFrame(for: entry.token, axRef: entry.axRef)
             ?? controller.axManager.lastAppliedFrame(for: entry.windowId)
-        if resolvedFrame == nil, !animationTick {
-            resolvedFrame = try? AXWindowService.frame(entry.axRef)
+        if resolvedFrame == nil, !animationTick, let axRef = entry.axRef {
+            resolvedFrame = try? AXWindowService.frame(axRef)
         }
         guard var frame = resolvedFrame else {
             return .unavailable
@@ -156,6 +159,15 @@ extension LayoutRefreshController {
         observedFrame: CGRect? = nil
     ) -> Bool {
         guard let controller else { return false }
+        if entry.target.hostedMetadata != nil {
+            return hideHostedWindow(
+                entry,
+                monitor: monitor,
+                side: side,
+                reason: reason,
+                preserveWorkspaceInactive: true
+            )
+        }
         let frameEntry = (pid: entry.pid, windowId: entry.windowId)
         switch resolveHideOperation(
             for: entry,
@@ -188,7 +200,9 @@ extension LayoutRefreshController {
         _ hiddenEntries: [(entry: WindowState, side: HideSide)],
         monitor: Monitor,
         isAnimationTick: Bool,
-        preserveWorkspaceInactive: Bool
+        preserveWorkspaceInactive: Bool,
+        requiresNativePark: Bool = false,
+        trustsKnownFrames: Bool = false
     ) {
         guard !hiddenEntries.isEmpty, let controller else { return }
         applyHides(
@@ -196,7 +210,9 @@ extension LayoutRefreshController {
             reason: .layoutTransient,
             hiddenPlacementMonitors: controller.workspaceManager.monitors.map(HiddenPlacementMonitorContext.init),
             isAnimationTick: isAnimationTick,
-            preserveWorkspaceInactive: preserveWorkspaceInactive
+            preserveWorkspaceInactive: preserveWorkspaceInactive,
+            requiresNativePark: requiresNativePark,
+            trustsKnownFrames: trustsKnownFrames
         )
     }
 
@@ -206,9 +222,14 @@ extension LayoutRefreshController {
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext],
         isAnimationTick: Bool = false,
         preserveWorkspaceInactive: Bool = true,
-        afterFrameWritesOf awaitedWindowIds: Set<Int> = []
+        afterFrameWritesOf awaitedWindowIds: Set<Int> = [],
+        requiresNativePark: Bool = false,
+        trustsKnownFrames: Bool = false
     ) {
         guard !targets.isEmpty, let controller else { return }
+        if !isAnimationTick {
+            primeFrames(for: targets) { trustsKnownFrames && controller.axManager.knownFrame(for: $0.windowId) != nil }
+        }
         var hiddenJobs: [(pid: pid_t, windowId: Int)] = []
         hiddenJobs.reserveCapacity(targets.count)
         var parkPlans: [WindowPositionPlan] = []
@@ -218,6 +239,8 @@ extension LayoutRefreshController {
 
         for target in targets {
             let entry = target.entry
+            if routeHostedHide(target, reason: reason, preserveWorkspaceInactive: preserveWorkspaceInactive) { continue
+            }
             switch resolveHideOperation(
                 for: entry,
                 monitor: target.monitor,
@@ -225,6 +248,7 @@ extension LayoutRefreshController {
                 reason: reason,
                 hiddenPlacementMonitors: hiddenPlacementMonitors,
                 animationTick: isAnimationTick,
+                trustsKnownFrames: trustsKnownFrames,
                 preserveWorkspaceInactive: preserveWorkspaceInactive
             ) {
             case let .movable(movePlan, hiddenState):
@@ -249,10 +273,37 @@ extension LayoutRefreshController {
             applyParkPositionPlans(
                 parkPlans,
                 movablePlans: movableParkPlans,
-                animationTick: isAnimationTick,
+                animationTick: isAnimationTick && !requiresNativePark,
                 afterFrameWritesOf: awaitedWindowIds
             )
         }
+    }
+
+    private func routeHostedHide(
+        _ target: HideTarget, reason: HideReason, preserveWorkspaceInactive: Bool
+    ) -> Bool {
+        guard target.entry.target.hostedMetadata != nil else { return false }
+        _ = hideHostedWindow(
+            target.entry,
+            monitor: target.monitor,
+            side: target.side,
+            reason: reason,
+            preserveWorkspaceInactive: preserveWorkspaceInactive
+        )
+        return true
+    }
+
+    private func hideHostedWindow(
+        _ entry: WindowState, monitor: Monitor, side: HideSide, reason: HideReason,
+        preserveWorkspaceInactive: Bool
+    ) -> Bool {
+        guard let controller, let frame = controller.shellAppWindowManager.frame(for: entry.token) else { return false }
+        let state = updatedHiddenState(
+            for: entry, frame: frame, monitor: monitor,
+            policy: .init(side: side, reason: reason, preserveWorkspaceInactive: preserveWorkspaceInactive)
+        )
+        controller.workspaceManager.setHiddenState(state, for: entry.token)
+        return controller.shellAppWindowManager.setHidden(true, for: entry.token)
     }
 
     func liveFrameHideOrigin(
@@ -283,11 +334,19 @@ extension LayoutRefreshController {
             ).origin
         case .layoutTransient:
             let orientation = controller.settings.monitors.effectiveOrientation(for: monitor)
-            let orthogonalOrigin: CGFloat = switch orientation {
-            case .horizontal: frame.origin.y
-            case .vertical: frame.origin.x
+            let orthogonalOrigin: CGFloat
+            let requestedEdge: AxisHideEdge
+            switch orientation {
+            case .horizontal:
+                orthogonalOrigin = frame.origin.y
+                requestedEdge = AxisHideEdge(encodedHideSide: side)
+            case .vertical:
+                orthogonalOrigin = min(
+                    monitor.visibleFrame.midY - frame.height / 2,
+                    monitor.visibleFrame.maxY - frame.height
+                ).roundedToPhysicalPixel(scale: monitor.backingScale)
+                requestedEdge = .minimum
             }
-            let requestedEdge = AxisHideEdge(encodedHideSide: side)
             let placement = HiddenWindowPlacementResolver(
                 monitor: hiddenPlacementMonitor,
                 monitors: resolvedHiddenPlacementMonitors
@@ -296,7 +355,7 @@ extension LayoutRefreshController {
                 requestedEdge: requestedEdge,
                 orthogonalOrigin: orthogonalOrigin,
                 baseReveal: baseReveal,
-                orientation: orientation
+                orientation: .horizontal
             )
             return placement.origin
         }

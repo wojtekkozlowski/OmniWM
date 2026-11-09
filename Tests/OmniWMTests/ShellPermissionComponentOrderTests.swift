@@ -8,8 +8,8 @@ import XCTest
 
 private extension ShellWidgetPackage {
     func componentOrderObservation(_ key: ShellBarKey) async -> (Double, Bool, Double)? {
-        guard let script, let instance = script.instances[key] else { return nil }
-        await renderVisible(key, instance)
+        guard let script, let instance = script.instances[.bar(key)] else { return nil }
+        await renderVisible(.bar(key), instance)
         var order = 0.0
         var disabled = false
         var target = 0.0
@@ -108,7 +108,7 @@ final class ShellPermissionComponentOrderTests: XCTestCase {
         try await package.bindComponentForOrderRetirement("3")
         let next = source(width: 20)
         let reload = Task { await package.receive(.components(next)) }
-        await fulfillment(of: [entered], timeout: 10)
+        await fulfillment(of: [entered], timeout: failureBound)
         await package.receive(.permissions)
         let retiring = await package.configuredComponentInstances
         XCTAssertEqual(retiring.map(\.id), ["1"])

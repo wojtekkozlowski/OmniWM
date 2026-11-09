@@ -40,7 +40,7 @@ final class WorkspaceBarManager {
     private var hiddenBarJoin: HiddenBarPanelPlacement.Join?
     var shellHost: ShellWidgetHost?
     let shellPermissions = ShellNetworkPermissions()
-    private(set) var shellPermissionPrompts: ShellPermissionPrompts?
+    var shellPermissionPrompts: ShellPermissionPrompts?
     private let configDirectory: URL
     lazy var shellConfiguration = ShellConfigurationCoordinator(
         shellDirectory: ShellWidgetHost.shellDirectory(in: configDirectory),
@@ -86,7 +86,7 @@ final class WorkspaceBarManager {
         if shellPermissionPrompts == nil {
             shellPermissionPrompts = ShellPermissionPrompts(settings: settings.shellPermissions) { [weak self] in
                 ShellPermissionPromptPanel.present(
-                    $0, title: self?.shellHost?.title(of: $0.principal) ?? $0.principal.name, answer: $1
+                    $0, title: self?.shellPermissionTitle(of: $0.principal) ?? $0.principal.name, answer: $1
                 )
             }
         }
@@ -263,24 +263,26 @@ final class WorkspaceBarManager {
         instance: WorkspaceBarInstance
     ) {
         let geometry = WorkspaceBarGeometry.resolve(monitor: monitor, resolved: resolved, isVisible: true)
-        var zones: WorkspaceBarZones?
         if let split = instance.splitLayout(
             geometry: geometry,
             snapshot: snapshot,
             monitor: monitor,
             resolved: resolved
         ) {
+            if instance.model.zones != nil {
+                instance.model.zones = nil
+            }
             applySplitLayout(split, resolved: resolved, instance: instance)
         } else {
             updateIslandView(instance.primary, model: instance.model, slice: .all, monitorId: instance.monitorId)
             removeSecondaryPanel(from: instance)
             let length = resolved.fullWidth ? 0 : instance.measuredLength(for: snapshot, slice: .all)
             let frame = geometry.frame(fittingLength: length, monitor: monitor, resolved: resolved)
+            let zones = geometry.zones(frame: frame, monitor: monitor, resolved: resolved)
+            if instance.model.zones != zones {
+                instance.model.zones = zones
+            }
             instance.primary.applyFrame(frame, using: frameApplier)
-            zones = geometry.zones(frame: frame, monitor: monitor, resolved: resolved)
-        }
-        if instance.model.zones != zones {
-            instance.model.zones = zones
         }
         if !resolved.systemStatsButton {
             closeShellSystemStats(on: instance.monitorId)

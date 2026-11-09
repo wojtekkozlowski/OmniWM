@@ -84,24 +84,28 @@ extension ShellVitreusBarTests {
         let x = pill.minX + 7 * unit
         let full = pill.width - 14 * unit - 6.6 * unit
         let tall = pill.height - 14 * unit
-        XCTAssertEqual(try VitreusFixture.frame(calm, key: "battery-track-shape").height, 0.7 * tall, accuracy: 0.001)
+        XCTAssertEqual(try VitreusFixture.frame(calm, key: "battery-track-shape").height, floatStored(0.7 * tall))
         try pieceHover(calm, "title-region", .began)
         for (value, target) in zip(try pieceOpacities(calm), [0.1, 0.19, 0.19]) {
-            XCTAssertEqual(value, target, accuracy: 1e-6)
+            XCTAssertEqual(value, floatStored(target))
         }
         Self.assertRect(try VitreusFixture.frame(calm, key: "battery-track-shape"), CGRect(
             x: x, y: pill.midY - tall / 2, width: full, height: tall
         ))
         let nub = try VitreusFixture.frame(calm, key: "battery-track-nub")
-        XCTAssertEqual(nub.midX, x + full + 3.1 * unit, accuracy: 0.001)
-        XCTAssertEqual(nub.width, 7 * unit, accuracy: 0.001)
-        XCTAssertEqual(nub.height, 0.56 * tall, accuracy: 0.001)
+        XCTAssertEqual(
+            nub.midX,
+            x + full + 3.1 * unit,
+            accuracy: .floatRounding(operations: 8, at: x + full + 3.1 * unit)
+        )
+        XCTAssertEqual(nub.width, floatStored(7 * unit))
+        XCTAssertEqual(nub.height, floatStored(0.56 * tall))
         Self.assertRect(try VitreusFixture.frame(calm, key: "battery-fill-shape"), CGRect(
             x: x, y: pill.midY - tall / 2, width: full / 2, height: tall
         ))
         let fillBody = try VitreusFixture.frame(calm, key: "battery-fill")
-        XCTAssertEqual(fillBody.minX, x - full / 2 * 0.28 / 0.72, accuracy: 0.001)
-        XCTAssertEqual(fillBody.maxX, x + full / 2, accuracy: 0.001)
+        XCTAssertEqual(fillBody.minX, floatStored(x - full / 2 * 0.28 / 0.72))
+        XCTAssertEqual(fillBody.maxX, floatStored(x + full / 2))
         Self.assertRect(try VitreusFixture.frame(calm, key: "battery-nub-shape"), CGRect(
             x: x + full, y: pill.midY - 0.28 * tall, width: 6.6 * unit, height: 0.56 * tall
         ))
@@ -118,7 +122,7 @@ extension ShellVitreusBarTests {
         XCTAssertFalse(Self.has(calm, "battery-glint"))
         let low = try pieceGauge(shell, 15)
         for (value, target) in zip(try pieceOpacities(low), [0.1, 0.28, 0.28]) {
-            XCTAssertEqual(value, target, accuracy: 1e-6)
+            XCTAssertEqual(value, floatStored(target))
         }
         let red = try piecePaint(low, "battery-fill").gradientTo
         XCTAssertEqual([red.red, red.green, red.blue].map { ($0 * 255).rounded() }, [224, 101, 90])
@@ -136,7 +140,7 @@ extension ShellVitreusBarTests {
         XCTAssertEqual(try pieceOpacities(widget), [0, 0, 0])
         try pieceHover(widget, "workspace-hit-1", .began, bar: data)
         for (value, target) in zip(try pieceOpacities(widget), [0.1, 0.19, 0.19]) {
-            XCTAssertEqual(value, target, accuracy: 1e-6)
+            XCTAssertEqual(value, floatStored(target))
         }
         let logo = try VitreusFixture.frame(widget, key: "bar-omniwm")
         let point = CGPoint(x: logo.midX, y: logo.midY)
@@ -151,7 +155,7 @@ extension ShellVitreusBarTests {
         for animations in [false, true] {
             let widget = try pieceGauge(shell, 15, charging: true, animations: animations)
             for (value, target) in zip(try pieceOpacities(widget), [0.1, 0.19, 0.19]) {
-                XCTAssertEqual(value, target, accuracy: 1e-6)
+                XCTAssertEqual(value, floatStored(target))
             }
             let pill = try VitreusFixture.frame(widget, key: "shell")
             Self.assertRect(try VitreusFixture.frame(widget, key: "battery-glint"), pill)
@@ -159,9 +163,9 @@ extension ShellVitreusBarTests {
             let paint = widget.surface.layout.core.paint(of: band)
             let loop = try XCTUnwrap(ShellLoop(widget.text.string(paint.loop)))
             XCTAssertEqual(loop.channels.map(\.name), ["dx"])
-            XCTAssertEqual(Double(loop.channels[0].to), (pill.width + 130 * unit) * 5 / 0.6, accuracy: 0.01)
+            XCTAssertEqual(Double(loop.channels[0].to), (pill.width + 130 * unit) * 5 / 0.6)
             XCTAssertEqual(loop.channels[0].duration, 5)
-            XCTAssertEqual(try VitreusFixture.frame(widget, key: "battery-glint-band").maxX, pill.minX, accuracy: 0.001)
+            XCTAssertEqual(try VitreusFixture.frame(widget, key: "battery-glint-band").maxX, pill.minX)
             let running = ShellLayerScene.engineQueue.sync { widget.surface.scene.loops[band.slot] != nil }
             XCTAssertEqual(running, animations)
         }
@@ -271,6 +275,10 @@ extension ShellVitreusBarTests {
             let index = parent?.sublayers?.firstIndex(of: owner) ?? 0
             let position = owner.position
             let mask = owner.mask
+            let rasterized = owner.shouldRasterize
+            let rasterScale = owner.rasterizationScale
+            owner.shouldRasterize = true
+            owner.rasterizationScale = CGFloat(scale)
             let bodies = bodySlots.compactMap { scene.layers[$0] }
             let hidden = bodies.map(\.isHidden)
             let band = bandSlot.flatMap { scene.layers[$0] }
@@ -293,6 +301,8 @@ extension ShellVitreusBarTests {
             }
             defer {
                 owner.mask = mask
+                owner.shouldRasterize = rasterized
+                owner.rasterizationScale = rasterScale
                 owner.position = position
                 if let bandPosition { band?.position = bandPosition }
                 for (body, value) in zip(bodies, hidden) { body.isHidden = value }
@@ -328,7 +338,7 @@ extension ShellVitreusBarTests {
                 )
                 let body = try VitreusFixture.body(widget, key: "battery-track")
                 guard ShellLayerScene.engineQueue.sync(execute: { body.nativeAvailable }) else {
-                    throw XCTSkip("Native glass is unavailable")
+                    throw MissingTestPrerequisite("Native glass is unavailable")
                 }
                 let (masked, unmasked) = try notchGaugePixels(
                     widget,
@@ -351,8 +361,7 @@ extension ShellVitreusBarTests {
                             if after[3] != 0 { leaked += 1 }
                             if before[3] > 0 { covered += 1 }
                         } else if !outside.contains(point), before[3] > 0 {
-                            let colorChanged = zip(before.prefix(3), after.prefix(3)).contains { abs($0 - $1) > 1 }
-                            if after[3] != before[3] || colorChanged { changed += 1 }
+                            if after != before { changed += 1 }
                             visible += 1
                         }
                     }
@@ -412,20 +421,24 @@ extension ShellVitreusBarTests {
             for entry in cases where scale == 1 || entry.retina {
                 guard let lit = try pieceBand(entry, rim: entry.rim, scale: scale),
                       let unlit = try pieceBand(entry, rim: 0, scale: scale)
-                else { throw XCTSkip("Native glass is unavailable") }
+                else { throw MissingTestPrerequisite("Native glass is unavailable") }
                 let band = zip(lit, unlit).map { $0 - $1 }
-                let pleamar = (0 ..< band.count).map { depth -> Double in
-                    let ramp = min(max((-(Double(depth) + 0.5) / Double(scale) + 2.2) / 1.8, 0), 1)
-                    return entry.share * entry.rim * 253 * ramp * ramp * (3 - 2 * ramp)
+                let amount = entry.share * entry.rim
+                let pleamar = (0 ..< band.count).map { depth in
+                    255 * amount * ShellGlassSceneTests.pleamarCurve(depth: depth, scale: scale)
                 }
                 let label = "\(entry.name) \(scale)x"
                 let reference = pleamar.map { ($0 * 10).rounded() / 10 }
                 print("vitreus-battery-band \(label) measured \(band) pleamar \(reference)")
                 XCTAssertTrue(band.allSatisfy { $0 >= 0 }, "\(label) \(band)")
                 guard entry.alpha == "ff" else { continue }
-                let tolerance = max(1.5, 0.1 * (pleamar.first ?? 0))
-                for (value, target) in zip(band, pleamar) {
-                    XCTAssertEqual(Double(value), target, accuracy: tolerance, "\(label) \(band)")
+                for (depth, (value, target)) in zip(band, pleamar).enumerated() {
+                    XCTAssertEqual(
+                        Double(value),
+                        target,
+                        accuracy: ShellGlassSceneTests.bandAllowance(amount, depth: depth, scale: scale),
+                        "\(label) \(band)"
+                    )
                 }
             }
         }
@@ -443,7 +456,7 @@ extension ShellVitreusBarTests {
         }
         let body = try VitreusFixture.body(widget, key: "bar")
         guard ShellLayerScene.engineQueue.sync(execute: { body.nativeAvailable }) else {
-            throw XCTSkip("Native glass is unavailable")
+            throw MissingTestPrerequisite("Native glass is unavailable")
         }
         return widget
     }
@@ -505,8 +518,8 @@ extension ShellVitreusBarTests {
         }
         let label = "vitreus-bar-pieces-1920x1080-\(scale)x-title-tab"
         print("vitreus-title-tab-reach \(label) without \(reach(flat)) with \(reach(tabbed)) vitreus \(vitreus)")
-        XCTAssertEqual(reach(flat), 0, accuracy: 1, label)
-        XCTAssertEqual(reach(tabbed), vitreus, accuracy: 1, label)
+        XCTAssertEqual(reach(flat), 0, label)
+        XCTAssertEqual(reach(tabbed), vitreus, accuracy: 1 / CGFloat(scale), label)
         try ShellVitreusDeskTests.write(XCTUnwrap(tabbed.image()), name: label)
     }
 }

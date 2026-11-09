@@ -6,8 +6,9 @@ import OmniWMLayerCorners
 import QuartzCore
 
 /// The layers that draw a border: a rim layer for the plain border and the effect layers for
-/// gradients, glows and sampled corner contours. The border panel is built from one, and the
-/// scroll overlay draws one around the focused window's image while the windows move.
+/// gradients, glows and sampled corner contours. The scroll overlay draws one around the focused
+/// window's image while the windows move. It mirrors the layer setup in `BorderLayerPanel`,
+/// which stays as upstream wrote it, so a change to how the border draws belongs in both.
 @MainActor
 final class BorderLayerTree {
     let containerLayer = CALayer()

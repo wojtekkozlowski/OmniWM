@@ -52,10 +52,9 @@ private struct PlacedRow {
     }
 }
 
-private let accuracy = 1e-6
 private let inked: Set<ElementKind> = [.label, .symbol, .image, .bitmap, .path, .shape, .progress, .shader, .slider]
 private let defaultWorkspaces = 3
-private let splitTray = 18
+private let splitTray = 14
 private let cappedTray = 60
 
 @MainActor
@@ -74,7 +73,7 @@ extension ShellVitreusBarTests {
 
     private func notchWidget(
         _ shell: URL, _ run: NotchRun, on monitor: Monitor, tray: [ShellHiddenBarItem] = [], pieces: [String]? = nil,
-        workspaces: Int = defaultWorkspaces
+        workspaces: Int = defaultWorkspaces, focused: String = "1", emptyFocused: Bool = false
     ) throws -> ShellRenderedWidget {
         let widget = try ShellRenderedWidget(
             source: VitreusFixture.source(shell), scale: 2, resources: VitreusFixture.resources(shell)
@@ -94,19 +93,31 @@ extension ShellVitreusBarTests {
         if run.media {
             widget.set("media") { ShellMedia(title: "Song", app: "Music", playing: true).write(into: &$0) }
         }
-        VitreusFixture.show(widget, on: monitor, bar: notchBar(monitor, run, workspaces: workspaces))
+        VitreusFixture.show(
+            widget,
+            on: monitor,
+            bar: notchBar(monitor, run, workspaces: workspaces, focused: focused, emptyFocused: emptyFocused)
+        )
         return widget
     }
 
-    private func notchBar(_ monitor: Monitor, _ run: NotchRun, workspaces: Int = defaultWorkspaces) -> ShellBarData {
+    private func notchBar(
+        _ monitor: Monitor, _ run: NotchRun, workspaces: Int = defaultWorkspaces, focused: String = "1",
+        emptyFocused: Bool = false
+    ) -> ShellBarData {
         var bar = VitreusFixture.bar(monitor)
         bar.style.fullWidth = run.fullWidth
         bar.style.hidesMenuBar = true
         bar.workspaces = (1 ... workspaces).map { String($0) }.map { id in
-            ShellBarWorkspace(id: id, name: id, focused: id == "1", windows: [ShellBarItem(
-                id: id, bundle: "test.app", name: "App", focused: id == "1", count: 1, hidden: 0,
-                windows: [.init(id: "window-" + id, title: "Window " + id, focused: id == "1", hidden: false)]
-            )])
+            ShellBarWorkspace(
+                id: id,
+                name: id,
+                focused: id == focused,
+                windows: emptyFocused && id == focused ? [] : [ShellBarItem(
+                    id: id, bundle: "test.app", name: "App", focused: id == focused, count: 1, hidden: 0,
+                    windows: [.init(id: "window-" + id, title: "Window " + id, focused: id == focused, hidden: false)]
+                )]
+            )
         }
         return bar
     }
@@ -149,12 +160,12 @@ extension ShellVitreusBarTests {
         XCTAssertEqual(layout.core.parent(of: melt), try VitreusFixture.element(widget, key: "bar"), label)
         let radii = ShellLayerScene.engineQueue.sync { [melt, pill].map { scene.glassShapes[$0.slot]?.radius } }
         let radius = try XCTUnwrap(radii[0], label)
-        XCTAssertEqual(radius, try XCTUnwrap(radii[1], label), accuracy: 0.001, label)
+        XCTAssertEqual(radius, try XCTUnwrap(radii[1], label), label)
         let frame = CGRect(layout.core.absoluteFrame(of: melt))
-        XCTAssertEqual(frame.minX, notch.minX, accuracy: 0.001, label)
-        XCTAssertEqual(frame.width, notch.width, accuracy: 0.001, label)
-        XCTAssertEqual(frame.maxY, notch.maxY, accuracy: 0.001, label)
-        XCTAssertEqual(frame.minY, notch.minY - radius, accuracy: 0.001, label)
+        XCTAssertEqual(frame.minX, notch.minX, label)
+        XCTAssertEqual(frame.width, notch.width, label)
+        XCTAssertEqual(frame.maxY, notch.maxY, accuracy: .floatRounding(operations: 2, at: notch.maxY + radius), label)
+        XCTAssertEqual(frame.minY, notch.minY - radius, label)
     }
 
     func testTheIslandBarMeltsIntoTheNotchAndKeepsEveryPieceOutsideIt() throws {
@@ -167,8 +178,8 @@ extension ShellVitreusBarTests {
             let level = try notchWidget(shell, run, on: plain)
             let pill = try VitreusFixture.frame(widget, key: "shell")
             let flat = try VitreusFixture.frame(level, key: "shell")
-            XCTAssertEqual(pill.minY, flat.minY, accuracy: 0.001, run.label)
-            XCTAssertEqual(pill.height, flat.height, accuracy: 0.001, run.label)
+            XCTAssertEqual(pill.minY, flat.minY, run.label)
+            XCTAssertEqual(pill.height, flat.height, run.label)
             let content = try drawnContent(widget)
             XCTAssertFalse(content.isEmpty, run.label)
             for drawn in content {
@@ -184,14 +195,18 @@ extension ShellVitreusBarTests {
             if run.fullWidth {
                 Self.assertRect(pill, flat, run.label)
             } else {
-                XCTAssertEqual(pill.midX, notch.midX, accuracy: 0.001, run.label)
+                XCTAssertEqual(
+                    pill.midX,
+                    notch.midX,
+                    accuracy: .floatRounding(operations: 2, at: notch.midX),
+                    run.label
+                )
                 let title = try VitreusFixture.frame(widget, key: "title-button")
                 if title.minY >= notch.maxY {
                     XCTAssertLessThanOrEqual(title.width, notch.width, run.label)
                 } else {
                     XCTAssertEqual(
-                        title.width, try VitreusFixture.frame(level, key: "title-button").width,
-                        accuracy: 0.001, run.label
+                        title.width, try VitreusFixture.frame(level, key: "title-button").width, run.label
                     )
                 }
             }
@@ -205,7 +220,12 @@ extension ShellVitreusBarTests {
                     run.label
                 )
                 XCTAssertLessThanOrEqual(opener.maxX, pill.maxX, run.label)
-                XCTAssertEqual(opener.midY, pill.midY, accuracy: 0.001, run.label)
+                XCTAssertEqual(
+                    opener.midY,
+                    pill.midY,
+                    accuracy: .floatRounding(operations: 3, at: pill.midY),
+                    run.label
+                )
             }
         }
     }
@@ -214,7 +234,7 @@ extension ShellVitreusBarTests {
         [
             ["bar-apple"], ["bar-app"], (1 ... workspaces).map { "workspace-mark-\($0)" },
             ["title-app", "title-text", "title-previous", "title-play", "title-next"],
-            ["bar-search"], ["bar-omniwm"], ["bar-controls"], ["bar-clock"], ["desk-opener"]
+            ["bar-search"], ["bar-stats"], ["bar-omniwm"], ["bar-controls"], ["bar-clock"], ["desk-opener"]
         ]
     }
 
@@ -351,22 +371,160 @@ extension ShellVitreusBarTests {
         let shell = try shell()
         let monitor = Self.fourteenInch()
         let workspaces = 20
-        for run in NotchRun.all {
-            let widget = try notchWidget(shell, run, on: monitor, workspaces: workspaces)
-            try assertOnScreenBesideTheNotch(widget, on: monitor, run.label)
+        let cases = NotchRun.all.flatMap { run in ["1", String(workspaces)].map { (run, $0) } }
+        for (run, focused) in cases {
+            let label = "\(run.label), focused \(focused)"
+            let widget = try notchWidget(shell, run, on: monitor, workspaces: workspaces, focused: focused)
+            try assertOnScreenBesideTheNotch(widget, on: monitor, label)
             XCTAssertEqual(
-                try frames(widget, (1 ... workspaces).map { "workspace-square-\($0)" }).count, workspaces, run.label
+                try frames(widget, (1 ... workspaces).map { "workspace-square-\($0)" }).count, workspaces, label
             )
-            try assertPiecesApart(widget, tray: [], workspaces: workspaces, run.label)
+            try assertPiecesApart(widget, tray: [], workspaces: workspaces, label)
+            try assertFocusedWorkspace(widget, id: focused, label)
             for id in 1 ... workspaces {
                 let frame = try VitreusFixture.frame(widget, key: "workspace-hit-\(id)")
                 XCTAssertEqual(
                     widget.surface.command(at: CGPoint(x: frame.midX, y: frame.midY)),
                     "switch-workspace \(id)",
-                    run.label
+                    label
                 )
             }
         }
+    }
+
+    private func assertFocusedWorkspace(_ widget: ShellRenderedWidget, id: String, _ label: String) throws {
+        XCTAssertTrue(Self.has(widget, "workspace-pill"), label)
+        XCTAssertTrue(Self.has(widget, "workspace-square-" + id), label)
+        guard Self.has(widget, "workspace-hit-" + id) else {
+            XCTFail("\(label): the focused workspace has no hit zone")
+            return
+        }
+        let hit = try VitreusFixture.frame(widget, key: "workspace-hit-" + id)
+        let pill = try VitreusFixture.frame(widget, key: "workspace-pill-shape")
+        XCTAssertEqual(pill.midX, hit.midX, accuracy: .floatRounding(operations: 8, at: hit.maxX), label)
+        XCTAssertEqual(
+            widget.surface.command(at: CGPoint(x: hit.midX, y: hit.midY)), "switch-workspace " + id, label
+        )
+    }
+
+    func testFocusedWorkspaceStaysVisibleWhenThePrefixOverflows() throws {
+        let shell = try shell()
+        let monitor = Self.fourteenInch()
+        let workspaces = 60
+        let cases = NotchRun.all.flatMap { run in [false, true].map { (run, $0) } }
+        for (run, emptyFocused) in cases {
+            let widget = try notchWidget(
+                shell,
+                run,
+                on: monitor,
+                workspaces: workspaces,
+                focused: String(workspaces),
+                emptyFocused: emptyFocused
+            )
+            for focused in [String(workspaces), "30", "1", String(workspaces)] {
+                let label = "\(run.label), focused \(focused), empty focused \(emptyFocused)"
+                VitreusFixture.show(
+                    widget,
+                    on: monitor,
+                    bar: notchBar(monitor, run, workspaces: workspaces, focused: focused, emptyFocused: emptyFocused)
+                )
+                let visible = try frames(widget, (1 ... workspaces).map { "workspace-square-\($0)" })
+                XCTAssertLessThan(visible.count, workspaces, label)
+                XCTAssertGreaterThanOrEqual(visible.count, 3, label)
+                for id in ["2", "3"] {
+                    XCTAssertTrue(Self.has(widget, "workspace-square-" + id), label)
+                }
+                for (previous, next) in zip(visible, visible.dropFirst()) {
+                    XCTAssertLessThan(previous.midX, next.midX, label)
+                }
+                try assertFocusedWorkspace(widget, id: focused, label)
+                try assertOnScreenBesideTheNotch(widget, on: monitor, label)
+                try assertPiecesApart(widget, tray: [], workspaces: workspaces, label)
+            }
+        }
+    }
+
+    func testPrefixTrayKeepsTheLateFocusedWorkspaceVisible() throws {
+        let shell = try shell()
+        let monitor = Self.fourteenInch()
+        let tray = (0 ..< cappedTray).map {
+            ShellHiddenBarItem(id: "item-\($0)", name: "Item \($0)", image: nil, width: 22, height: 22)
+        }
+        let workspaces = 60
+        let focused = String(workspaces)
+        let pieces = ["tray", "apple", "app", "workspaces", "title", "search", "omniwm", "controls", "clock"]
+        for run in NotchRun.all {
+            let widget = try notchWidget(
+                shell,
+                run,
+                on: monitor,
+                tray: tray,
+                pieces: pieces,
+                workspaces: workspaces,
+                focused: focused
+            )
+            try assertFocusedWorkspace(widget, id: focused, run.label)
+            try assertOnScreenBesideTheNotch(widget, on: monitor, run.label)
+            let placed = try frames(widget, tray.map { "tray-" + $0.id })
+            XCTAssertFalse(placed.isEmpty, run.label)
+            XCTAssertLessThan(placed.count, tray.count, run.label)
+            try assertPiecesApart(widget, tray: placed, workspaces: workspaces, run.label)
+        }
+    }
+
+    func testPrefixTrayLeavesRoomForTheFocusedWorkspaceOnANarrowDisplay() throws {
+        let shell = try shell()
+        let monitor = Monitor(
+            id: .init(displayId: 95401), displayId: 95401, frame: CGRect(x: 0, y: 0, width: 1024, height: 768),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1024, height: 730), hasNotch: true, notchRange: 450 ... 574,
+            notchHeight: 32, name: VitreusFixture.primary
+        )
+        let tray = (0 ..< cappedTray).map {
+            ShellHiddenBarItem(id: "item-\($0)", name: "Item \($0)", image: nil, width: 22, height: 22)
+        }
+        let run = NotchRun(size: 1, fullWidth: true, media: false)
+        let pieces = ["tray", "apple", "app", "workspaces", "title", "search", "omniwm", "controls", "clock"]
+        let widget = try notchWidget(shell, run, on: monitor, tray: tray, pieces: pieces, workspaces: 20, focused: "20")
+        try assertFocusedWorkspace(widget, id: "20", run.label)
+        try assertOnScreenBesideTheNotch(widget, on: monitor, run.label)
+        let placed = try frames(widget, tray.map { "tray-" + $0.id })
+        XCTAssertFalse(placed.isEmpty, run.label)
+        try assertPiecesApart(widget, tray: placed, workspaces: 20, run.label)
+    }
+
+    func testFocusedWorkspaceKeepsRoomOnTheLeftWhenTheRightIsTooNarrow() throws {
+        let rows = try probe("""
+        local bar = require("../lib/vitreus/bar")
+        local marks = require("../lib/vitreus/bar/marks")
+        function render(ctx)
+            local model = { data = { settings = {}, island = { size = { w = 0, h = 0 } }, bar = { style = {}, workspaces = {
+                { id = "1", windows = { {} } }, { id = "2", windows = { {} } },
+                { id = "3", focused = true, windows = { {} } },
+            } } } }
+            local k = { bu = 1, bcu = 1 }
+            local width, grow = marks.width(model, k)
+            local cells = marks.flow(model, k)
+            local focused
+            for _, cell in cells do
+                if cell.focused then focused = cell break end
+            end
+            local widths = { workspaces = { w = width, grow = grow, flow = cells },
+                title = { w = 0, grow = 0, minimum = 0 } }
+            local bounds = { w = 200, top = 8 }
+            local band = { x0 = 60, x1 = 160 }
+            local placed = bar.place(k, bounds.w / 2, bounds.top, { "workspaces", "title" }, widths, bounds.w, nil, band)
+            local positions = placed.slots.workspaces.positions
+            return ui.text{ text = table.concat({ positions["workspace-3"] or -1,
+                positions["workspace-1"] or -1, positions["workspace-2"] or -1,
+                focused.at, focused.w - focused.at, placed.left, band.x0 }, " ") }
+        end
+        """).map { Self.numbers($0) }
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertGreaterThanOrEqual(row[0] - row[3], row[5])
+        XCTAssertLessThanOrEqual(row[0] + row[4], row[6])
+        XCTAssertEqual(row[1], -1)
+        XCTAssertEqual(row[2], -1)
     }
 
     func testHiddenWorkspaceSlotsCancelTheirAnimationTimer() throws {
@@ -377,7 +535,7 @@ extension ShellVitreusBarTests {
                 style = {}, workspaces = {}, scratchpads = { { id = 7, visible = true } },
             } } }
             local slot = { hidden = ctx.data.app == "hidden",
-                positions = if ctx.data.app == "partial" then { overview = 10 } else nil }
+                positions = if ctx.data.app == "partial" then { other = 10 } else nil }
             marks.prepare(model, { k = { bu = 1, bcu = 1 }, island = { visible = true },
                 pill = { slots = { workspaces = slot } } })
             return ui.text{ text = "marks" }
@@ -429,12 +587,12 @@ extension ShellVitreusBarTests {
         for row in rows {
             let items = stride(from: 4, to: row.count - 1, by: 2).map { (x: row[$0], w: row[$0 + 1]) }
             let first = try XCTUnwrap(items.first), last = try XCTUnwrap(items.last)
-            XCTAssertEqual(row[3], row[0], accuracy: accuracy)
-            XCTAssertEqual(first.x, row[1], accuracy: accuracy)
-            XCTAssertEqual(last.x + last.w, row[2], accuracy: accuracy)
+            XCTAssertEqual(row[3], row[0])
+            XCTAssertEqual(first.x, row[1])
+            XCTAssertEqual(last.x + last.w, row[2])
             let gaps = zip(items, items.dropFirst()).map { $1.x - ($0.x + $0.w) }
             for gap in gaps {
-                XCTAssertEqual(gap, try XCTUnwrap(gaps.first), accuracy: accuracy)
+                XCTAssertEqual(gap, try XCTUnwrap(gaps.first), accuracy: .rounding(operations: 8, at: row[2]))
             }
         }
     }
@@ -488,23 +646,24 @@ extension ShellVitreusBarTests {
     func testPlaceWidensAroundTheBandAndFullWidthMovesATightTitleRight() throws {
         let rows = try bandRows()
         XCTAssertEqual(rows.count, 10)
+        let titleWidthBound = Double.rounding(operations: 19, at: Self.fourteenInch().frame.width)
         for start in stride(from: 0, to: rows.count, by: 5) {
             let natural = rows[start], banded = rows[start + 1]
-            XCTAssertEqual(banded.x + banded.width / 2, (banded.x0 + banded.x1) / 2, accuracy: accuracy)
-            XCTAssertEqual(banded.titleWidth, natural.titleWidth, accuracy: accuracy)
-            XCTAssertLessThanOrEqual(max(banded.lead, banded.titleEnd) - banded.x0, accuracy)
-            XCTAssertGreaterThanOrEqual(banded.trail - banded.x1, -accuracy)
-            XCTAssertEqual(min(banded.x0 - banded.titleEnd, banded.trail - banded.x1), 0, accuracy: accuracy)
+            XCTAssertEqual(banded.x + banded.width / 2, (banded.x0 + banded.x1) / 2)
+            XCTAssertEqual(banded.titleWidth, natural.titleWidth, accuracy: titleWidthBound)
+            XCTAssertLessThanOrEqual(max(banded.lead, banded.titleEnd) - banded.x0, 0)
+            XCTAssertGreaterThanOrEqual(banded.trail - banded.x1, 0)
+            XCTAssertEqual(min(banded.x0 - banded.titleEnd, banded.trail - banded.x1), 0)
             let wide = rows[start + 2], full = rows[start + 3], tight = rows[start + 4]
-            XCTAssertEqual(full.x, wide.x, accuracy: accuracy)
-            XCTAssertEqual(full.width, wide.width, accuracy: accuracy)
-            XCTAssertEqual(full.titleX, wide.titleX, accuracy: accuracy)
-            XCTAssertEqual(full.titleEnd, full.x0, accuracy: accuracy)
+            XCTAssertEqual(full.x, wide.x)
+            XCTAssertEqual(full.width, wide.width)
+            XCTAssertEqual(full.titleX, wide.titleX)
+            XCTAssertEqual(full.titleEnd, full.x0)
             XCTAssertLessThan(full.lead, full.x0)
             XCTAssertGreaterThan(full.trail, full.x1)
             XCTAssertLessThan(tight.x0 - wide.titleX, tight.least)
-            XCTAssertEqual(tight.titleX, tight.x1, accuracy: accuracy)
-            XCTAssertEqual(tight.titleEnd, wide.titleEnd, accuracy: accuracy)
+            XCTAssertEqual(tight.titleX, tight.x1)
+            XCTAssertEqual(tight.titleEnd, wide.titleEnd)
         }
     }
 
@@ -552,7 +711,7 @@ extension ShellVitreusBarTests {
                 if compact {
                     XCTAssertTrue(label.text.hasPrefix("Safari · "), run.label)
                     XCTAssertFalse(Self.has(widget, "title-app"), run.label)
-                    XCTAssertEqual(button.midX, notch.midX, accuracy: accuracy, run.label)
+                    XCTAssertEqual(button.midX, notch.midX, run.label)
                     XCTAssertTrue(button.contains(text), run.label)
                     XCTAssertLessThanOrEqual(button.maxY, pill.maxY - unit * size, run.label)
                 } else {

@@ -252,11 +252,12 @@ constexpr uint32_t maximumEncodeSteps = 65536;
 constexpr int maximumValueDepth = 16;
 constexpr size_t maximumSelections = 256;
 constexpr int actionsIndex = 2;
-constexpr unsigned viewCount = 2;
-const char *const viewEntries[viewCount] = {"render", "popout"};
+constexpr unsigned viewCount = OMNI_VIEW_NONE;
+const char *const viewEntries[viewCount] = {"render", "popout", "window"};
 const char *const missingEntries[viewCount] = {
     "the widget does not define a render function",
     "the widget does not define a popout function",
+    "the widget does not define a window function",
 };
 
 uint64_t fnv1a(const char *s, size_t length) {
@@ -3771,7 +3772,7 @@ const char *validateTreeStructure(std::vector<omni_wire_node> &nodes, size_t sta
         }
         if (glassParent) {
             if (node.kind != 12) { return "ui.glass accepts only direct ui.shape children"; }
-            if (++shapes > 64) { return "ui.glass supports at most 64 shapes"; }
+            if (++shapes > OMNI_GLASS_SHAPE_LIMIT) { return "ui.glass supports at most 64 shapes"; }
             if ((node.behavior_flags & 6) == 4 && shapes != 1) { return "a frame shape must be the first shape in its glass body"; }
         }
         if (node.kind == 12) {
@@ -4272,6 +4273,15 @@ bool pushEncodedValue(lua_State *L, const uint8_t *bytes, size_t length, bool pr
 
 bool scriptDisplayIsLive(omni_vm *vm, uint32_t display) {
     return resolveInstance(vm->package, display) != nullptr;
+}
+
+bool scriptIsWindowUIHandler(lua_State *L) {
+    auto *instance = scriptInstance(L);
+    if (instance == nullptr || !instance->handling || !instance->vm->inCall || isServiceCall(instance->vm)) { return false; }
+    ScriptSource caller = scriptSource(L);
+    ScriptSource active = scriptSource(instance->thread);
+    return active.view == OMNI_VIEW_WINDOW && active.surface != 0 && active.display == instance->id
+        && caller.display == active.display && caller.view == active.view && caller.surface == active.surface;
 }
 
 int16_t shellAtom(lua_State *, const char *s, size_t length) {
@@ -5026,6 +5036,7 @@ void omni_instance_destroy(omni_instance *instance) noexcept {
         return;
     }
     try {
+        retireWindowRequests(instance->vm, instance->id);
         ShellPackage &package = instance->vm->package;
         size_t slot = instance->id & 0xFFFF;
         if (slot < package.instances.size() && package.instances[slot] == instance) {
@@ -5052,6 +5063,38 @@ void invalidateActivityData(omni_instance *instance, lua_State *L, const char *k
     lua_rawgetfield(L, -1, key);
     if (lua_isnumber(L, -1)) { instance->pendingActivityData |= 1ull << lua_tointeger(L, -1); }
     lua_pop(L, 2);
+}
+
+omni_status omni_instance_set_window_offer(omni_instance *instance, const char *view_name, size_t view_name_length, double width, double height) noexcept {
+    if (instance == nullptr || view_name == nullptr || view_name_length == 0 || view_name_length > 128
+        || !std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0) {
+        return OMNI_ERR_INTERNAL;
+    }
+    std::string_view name(view_name, view_name_length);
+    if (name.front() == '.' || name.find_first_of("/\\:") != std::string_view::npos
+        || std::any_of(name.begin(), name.end(), [](unsigned char character) { return character < 0x20 || character == 0x7F; })) {
+        return OMNI_ERR_INTERNAL;
+    }
+    if (instance->vm->inCall) { return OMNI_ERR_REENTRANT; }
+    lua_State *P = instance->vm->thread;
+    try {
+        lua_getref(P, instance->ctxRef);
+        lua_createtable(P, 0, 3);
+        lua_pushlstring(P, view_name, view_name_length);
+        lua_setfield(P, -2, "name");
+        lua_pushnumber(P, width);
+        lua_setfield(P, -2, "w");
+        lua_pushnumber(P, height);
+        lua_setfield(P, -2, "h");
+        lua_setreadonly(P, -1, true);
+        lua_setfield(P, -2, "view");
+        lua_settop(P, 0);
+        instance->retained[OMNI_VIEW_WINDOW].root.dirty = true;
+        return OMNI_OK;
+    } catch (...) {
+        lua_settop(P, 0);
+        return OMNI_ERR_MEMORY;
+    }
 }
 
 omni_status omni_instance_set_number(omni_instance *instance, const char *key, double value) noexcept {

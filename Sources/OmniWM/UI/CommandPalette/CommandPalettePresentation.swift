@@ -24,21 +24,6 @@ enum CommandPalettePresentation {
     static let setMarkShortcut = "⌃⌥⇧M"
     static let removeMarkShortcut = "⌃⌥⇧R"
 
-    static func availableMarkShortcut(
-        for action: MarkAction,
-        configuredBindings: [HotkeyBinding]
-    ) -> String? {
-        let keyCode = action == .set ? kVK_ANSI_M : kVK_ANSI_R
-        let localBinding = KeyBinding(
-            keyCode: UInt32(keyCode),
-            modifiers: UInt32(controlKey | optionKey | shiftKey)
-        )
-        guard !configuredBindings.contains(where: {
-            $0.binding.chordBinding?.conflicts(with: localBinding) == true
-        }) else { return nil }
-        return action == .set ? setMarkShortcut : removeMarkShortcut
-    }
-
     static func markAction(
         forKeyCode keyCode: UInt16,
         relevantModifiers: NSEvent.ModifierFlags

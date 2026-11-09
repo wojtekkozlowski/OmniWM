@@ -238,7 +238,7 @@ struct ShellStyleGalleryView: View {
             }
         }
         .padding(20)
-        .frame(width: 700, height: 520)
+        .frame(width: 700, height: 520, alignment: .top)
         .task { await gallery.load() }
         .onDisappear { browser.back() }
         .confirmationDialog(
@@ -407,7 +407,7 @@ private struct ShellStylePicture: View {
                 if let url {
                     AsyncImage(url: url) { phase in
                         if let image = phase.image {
-                            image.resizable().scaledToFill()
+                            image.resizable().scaledToFit()
                         } else if phase.error != nil {
                             placeholder
                         } else {

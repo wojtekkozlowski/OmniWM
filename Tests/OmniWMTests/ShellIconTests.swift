@@ -53,7 +53,7 @@ final class ShellIconTests: XCTestCase {
         let deps = bytes.withUnsafeBytes { $0.loadUnaligned(as: omni_wire_header.self).deps }
         XCTAssertNotEqual(deps & ShellDataKey.muted.bit, 0)
         guard let device = ShellAudio.defaultOutput(), let volume = ShellAudio.volume(of: device) else {
-            throw XCTSkip("no default output with a main volume")
+            throw MissingTestPrerequisite("no default output with a main volume")
         }
         XCTAssertTrue((0 ... 100).contains(volume))
     }
@@ -72,7 +72,7 @@ final class ShellIconTests: XCTestCase {
         }
         XCTAssertEqual(node(plain).scale, 1)
         XCTAssertEqual(node(plain).shadow_role, 0)
-        XCTAssertEqual(node(styled).scale, 1.1, accuracy: 0.0001)
+        XCTAssertEqual(node(styled).scale, 1.1)
         XCTAssertEqual(node(styled).shadow_radius, 4)
         XCTAssertEqual(node(styled).shadow_role & 0xFF, UInt16(ShellRole.accent.rawValue + 1))
     }
@@ -106,14 +106,23 @@ final class ShellIconTests: XCTestCase {
 
     func testIconsResolveFromWindowsAndProcesses() throws {
         let image = NSImage(size: NSSize(width: 4, height: 4))
+        let knownProcess: pid_t = 4101
+        let missingProcess: pid_t = 4102
+        let lookups = ProcessIconLookups()
         let resources = ShellResources(
             motion: MotionPolicy(animationsEnabled: false),
-            windowIcon: { $0 == "ow_known" ? image : nil }
+            windowIcon: { $0 == "ow_known" ? image : nil },
+            processIcon: { process in
+                lookups.requested.append(process)
+                return process == knownProcess ? image : nil
+            }
         )
         XCTAssertTrue(resources.icon(.window, "ow_known") === image)
         XCTAssertNil(resources.icon(.window, "ow_missing"))
-        XCTAssertNotNil(resources.icon(.pid, String(NSRunningApplication.current.processIdentifier)))
+        XCTAssertTrue(resources.icon(.pid, String(knownProcess)) === image)
+        XCTAssertNil(resources.icon(.pid, String(missingProcess)))
         XCTAssertNil(resources.icon(.pid, "not-a-pid"))
+        XCTAssertEqual(lookups.requested, [knownProcess, missingProcess])
     }
 
     func testMissingIconsDrawTheirPlaceholderAndTintsRecolorIcons() throws {
@@ -126,15 +135,41 @@ final class ShellIconTests: XCTestCase {
         XCTAssertLessThan(center.green, 40)
     }
 
-    private func drawnImage(_ element: String) throws -> CGImage? {
+    func testTemplateIconsTakeTheForegroundAndOtherIconsKeepTheirColors() throws {
+        func solid(template: Bool) -> NSImage {
+            let image = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { rect in
+                NSColor.black.setFill()
+                rect.fill()
+                return true
+            }
+            image.isTemplate = template
+            return image
+        }
+        let resources = ShellResources(
+            motion: MotionPolicy(animationsEnabled: false),
+            windowIcon: { $0 == "template" ? solid(template: true) : solid(template: false) }
+        )
+        func center(_ element: String) throws -> (red: Int, green: Int) {
+            let image = try XCTUnwrap(drawnImage(element, resources: resources))
+            return try XCTUnwrap(pixel(of: image, x: image.width / 2, y: image.height / 2))
+        }
+        let template = try center("ui.icon{ window = \"template\", w = 8, h = 8 }")
+        let foreground = try center("ui.icon{ window = \"template\", w = 8, h = 8, color = \"foreground\" }")
+        XCTAssertEqual(template.red, foreground.red)
+        XCTAssertEqual(template.green, foreground.green)
+        let plain = try center("ui.icon{ window = \"plain\", w = 8, h = 8 }")
+        XCTAssertEqual(plain.red, 0)
+        XCTAssertEqual(plain.green, 0)
+    }
+
+    private func drawnImage(
+        _ element: String,
+        resources: ShellResources = ShellResources(motion: MotionPolicy(animationsEnabled: false))
+    ) throws -> CGImage? {
         let bytes = try output("function render(ctx) return \(element) end")
         let text = ShellTextStore()
         text.ingest(wire: bytes)
-        let surface = ShellWidgetSurface(
-            scale: 2,
-            resources: ShellResources(motion: MotionPolicy(animationsEnabled: false)),
-            directories: []
-        )
+        let surface = ShellWidgetSurface(scale: 2, resources: resources, directories: [])
         self.surface = surface
         XCTAssertTrue(surface.apply(bytes, text: text))
         ShellLayerScene.engineQueue.sync {}
@@ -207,4 +242,9 @@ final class ShellIconTests: XCTestCase {
         let overridden = ShellResources(motion: MotionPolicy(animationsEnabled: false), iconOverride: { _ in override })
         XCTAssertTrue(overridden.icon(for: "com.apple.finder") === override)
     }
+}
+
+@MainActor
+private final class ProcessIconLookups {
+    var requested: [pid_t] = []
 }

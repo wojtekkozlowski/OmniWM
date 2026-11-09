@@ -12,7 +12,17 @@ private let safari = ShellMenuApp(pid: 7, name: "Safari", bundle: "com.apple.Saf
 
 @MainActor
 final class ShellVitreusMenusTests: XCTestCase {
-    static let classic = ["workspaces", "title", "tray", "search", "omniwm", "controls", "clock"]
+    static let classic = [
+        "workspaces",
+        "scratchpads",
+        "title",
+        "tray",
+        "search",
+        "stats",
+        "omniwm",
+        "controls",
+        "clock"
+    ]
     static let buttons = ["bar-search", "bar-omniwm", "bar-controls", "bar-clock"]
 
     func shell() throws -> URL {
@@ -121,16 +131,16 @@ extension ShellVitreusMenusTests {
             XCTAssertEqual(widget.text.string(try content(widget, "bar-" + name).help), help, name)
             let icon = try paint(widget, "bar-\(name)-icon")
             XCTAssertEqual(icon.shadow.role & 0xFF, UInt16(ShellRole.shadow.rawValue + 1), name)
-            XCTAssertEqual(Double(icon.shadow.role >> 8) / 255, 1, accuracy: 0.003, name)
-            XCTAssertEqual(Double(icon.shadowRadius), 2.4 * unit, accuracy: 1e-4, name)
+            XCTAssertEqual(Double(icon.shadow.role >> 8) / 255, 1, name)
+            XCTAssertEqual(Double(icon.shadowRadius), floatStored(2.4 * unit), name)
             XCTAssertEqual([icon.shadowOffsetX, icon.shadowOffsetY], [0, 0], name)
-            XCTAssertEqual(Double(icon.opacity), rest, accuracy: 1e-6, name)
+            XCTAssertEqual(Double(icon.opacity), floatStored(rest), name)
             XCTAssertEqual(icon.scale, 1, name)
             try hover(widget, "bar-" + name, .began)
-            XCTAssertEqual(try paint(widget, "bar-\(name)-icon").opacity, 1, accuracy: 1e-6, name)
-            XCTAssertEqual(try paint(widget, "bar-\(name)-icon").scale, 1.14, accuracy: 1e-6, name)
+            XCTAssertEqual(try paint(widget, "bar-\(name)-icon").opacity, 1, name)
+            XCTAssertEqual(try paint(widget, "bar-\(name)-icon").scale, 1.14, name)
             try hover(widget, "bar-" + name, .ended)
-            XCTAssertEqual(Double(try paint(widget, "bar-\(name)-icon").opacity), rest, accuracy: 1e-6, name)
+            XCTAssertEqual(Double(try paint(widget, "bar-\(name)-icon").opacity), floatStored(rest), name)
         }
         let apple = try picture(widget, "apple")
         XCTAssertEqual(widget.text.string(apple.text), "applelogo")
@@ -152,15 +162,18 @@ extension ShellVitreusMenusTests {
         XCTAssertTrue(has(widget, "bar-apple"))
         XCTAssertFalse(has(widget, "bar-app"))
         XCTAssertNotEqual(deps(widget) & ShellDataKey.menuApp.bit, 0)
-        XCTAssertEqual(try frame(widget, "shell").width, (450 + 24) * unit, accuracy: 0.001)
+        let oneIconRun = 21.0
+        let markRow = (29 + 9 + oneIconRun) + (12.5 + 9 + oneIconRun)
+        let baseWidth = 450 + max(markRow, 128) - 128
+        XCTAssertEqual(try frame(widget, "shell").width, floatStored((baseWidth + 24) * unit))
         widget.set("menuApp") { safari.write(into: &$0) }
         VitreusFixture.show(widget, bar: bar(hides: true))
         XCTAssertTrue(has(widget, "bar-app"))
-        XCTAssertEqual(try frame(widget, "shell").width, (450 + 52) * unit, accuracy: 0.001)
+        XCTAssertEqual(try frame(widget, "shell").width, floatStored((baseWidth + 52) * unit))
         VitreusFixture.show(widget, bar: bar(hides: false))
         XCTAssertFalse(has(widget, "bar-apple"))
         XCTAssertFalse(has(widget, "bar-app"))
-        XCTAssertEqual(try frame(widget, "shell").width, 450 * unit, accuracy: 0.001)
+        XCTAssertEqual(try frame(widget, "shell").width, baseWidth * unit)
         XCTAssertEqual(deps(widget) & ShellDataKey.menuApp.bit, 0)
     }
 
@@ -191,16 +204,16 @@ extension ShellVitreusMenusTests {
         let shown = try widget(shell)
         let hidden = try widget(shell, hides: false)
         let pill = try frame(shown, "shell")
-        XCTAssertEqual(pill.width, try frame(hidden, "shell").width + 52 * unit, accuracy: 0.001)
-        XCTAssertEqual(pill.midX, 960, accuracy: 0.001)
+        XCTAssertEqual(pill.width, floatStored(try frame(hidden, "shell").width + 52 * unit))
+        XCTAssertEqual(pill.midX, 960, accuracy: .floatRounding(operations: 2, at: 960))
         try assertLead(shown, x: pill.minX + 16 * unit, top: pill.minY, height: pill.height, "island")
-        try assertMoved(shown, hidden, Self.buttons + ["workspace-overview", "title-button"], dx: 26 * unit, "island")
+        try assertMoved(shown, hidden, Self.buttons + ["workspace-hit-1", "title-button"], dx: 26 * unit, "island")
         for layout in ["ftop", "fbottom"] {
             let shown = try widget(shell, layout: layout)
             let hidden = try widget(shell, layout: layout, hides: false)
             let strip = try frame(shown, "bar-hover")
             try assertLead(shown, x: 28 * unit, top: strip.minY, height: strip.height, layout)
-            try assertMoved(shown, hidden, ["workspace-overview"], dx: 52 * unit, layout)
+            try assertMoved(shown, hidden, ["workspace-hit-1"], dx: 52 * unit, layout)
             try assertMoved(shown, hidden, Self.buttons + ["title-button"], layout)
         }
     }
@@ -214,17 +227,17 @@ extension ShellVitreusMenusTests {
             XCTAssertTrue(shown.surface.isWithin(try VitreusFixture.element(shown, key: key), area), key)
         }
         try assertLead(shown, x: 26 * unit, top: 0, height: 36 * unit, "seg")
-        XCTAssertLessThan(try frame(shown, "bar-app").maxX, try frame(shown, "workspace-overview").minX)
-        try assertMoved(shown, hidden, ["workspace-overview"], dx: 52 * unit, "seg")
+        XCTAssertLessThan(try frame(shown, "bar-app").maxX, try frame(shown, "workspace-hit-1").minX)
+        try assertMoved(shown, hidden, ["workspace-hit-1"], dx: 52 * unit, "seg")
         let left = try frame(shown, "notch-left")
         let before = try frame(hidden, "notch-left")
-        XCTAssertEqual(left.minX, before.minX, accuracy: 0.001)
-        XCTAssertEqual(left.width, before.width + 52 * unit, accuracy: 0.001)
+        XCTAssertEqual(left.minX, before.minX)
+        XCTAssertEqual(left.width, floatStored(before.width + 52 * unit))
         let rest = ["notch-middle", "notch-right", "bar-hover-middle", "bar-hover-right", "title-button"]
         try assertMoved(shown, hidden, Self.buttons + rest, "seg")
         let pieces = ["apple", "title", "omniwm"]
         let alone = try widget(shell, layout: "seg", pieces: pieces)
-        XCTAssertEqual(try frame(alone, "bar-hover-left").width, (26 + 12 + 14 + 12) * unit, accuracy: 0.001)
+        XCTAssertEqual(try frame(alone, "bar-hover-left").width, floatStored((26 + 12 + 14 + 12) * unit))
         let lone = try VitreusFixture.element(alone, key: "bar-apple")
         XCTAssertTrue(alone.surface.isWithin(lone, try VitreusFixture.element(alone, key: "bar-hover-left")))
         XCTAssertFalse(has(try widget(shell, layout: "seg", pieces: pieces, hides: false), "notch-left"))
@@ -245,16 +258,23 @@ extension ShellVitreusMenusTests {
                     "\(layout) \(key)"
                 )
             }
-            let kept = Self.buttons + ["workspace-overview", "workspace-hit-1", "workspace-hit-2"]
+            let kept = Self.buttons + ["workspace-hit-1", "workspace-hit-2"]
             try assertMoved(shown, hidden, kept, layout)
             XCTAssertEqual(
-                try frame(shown, "tray-wifi").midY, try frame(hidden, "tray-wifi").midY - 64 * unit, accuracy: 1,
+                try frame(shown, "tray-wifi").midY,
+                (search.midY - (64 + 22 + 18) * unit + 0.5).rounded(.down) + 9 * unit,
+                accuracy: .floatRounding(operations: 2, at: search.midY),
                 layout
             )
             let text = try frame(shown, "title-button")
             let before = try frame(hidden, "title-button")
-            XCTAssertEqual(text.minY, before.minY, accuracy: 0.001, layout)
-            XCTAssertEqual(text.maxY, before.maxY - 64 * unit, accuracy: 0.001, layout)
+            XCTAssertEqual(text.minY, before.minY, layout)
+            XCTAssertEqual(
+                text.maxY,
+                before.maxY - 64 * unit,
+                accuracy: .floatRounding(operations: 2, at: before.maxY),
+                layout
+            )
             XCTAssertLessThan(text.maxY, try frame(shown, "tray-wifi").minY, layout)
         }
     }

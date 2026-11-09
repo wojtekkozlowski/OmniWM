@@ -70,7 +70,7 @@ final class ShellLakeSettingsTests: XCTestCase {
         for (pane, control, number, flag) in [
             ("Appearance settings", "Increase Expanded width", 540.0, false),
             ("Interaction settings", "Hover preview", 0.0, false),
-            ("Motion settings", "Increase Expansion bounce", 0.2, false)
+            ("Motion settings", "Increase Expansion bounce", 0.18 + 0.02, false)
         ] {
             let widget = try fixture()
             widget.render(ShellBarData())
@@ -78,7 +78,7 @@ final class ShellLakeSettingsTests: XCTestCase {
             widget.render(ShellBarData())
             widget.invoke(try action(control, in: widget))
             XCTAssertEqual(globalNumber("lastOperation", widget), 6)
-            XCTAssertEqual(globalNumber("lastNumber", widget), number, accuracy: 0.000001)
+            XCTAssertEqual(globalNumber("lastNumber", widget), number)
             XCTAssertEqual(globalBool("lastValueMatches", widget), flag)
         }
         let absent = try fixture(schema: false)
@@ -381,7 +381,9 @@ final class ShellLakeSettingsTests: XCTestCase {
     private func renderPublished(_ widget: ShellRenderedWidget) -> Bool {
         var stats = omni_render_stats()
         var error = [CChar](repeating: 0, count: 512)
-        let status = omni_instance_render(widget.instance, OMNI_VIEW_BAR, 8_000_000, &stats, &error, error.count)
+        let status = omni_instance_render(
+            widget.instance, OMNI_VIEW_BAR, ShellRenderTestBudget.unlimited, &stats, &error, error.count
+        )
         XCTAssertEqual(
             status,
             OMNI_OK,

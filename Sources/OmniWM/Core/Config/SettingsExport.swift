@@ -47,6 +47,7 @@ struct SettingsExport: Equatable {
     var ipcEnabled: Bool
     var gestures: Gestures
     var statusBar: StatusBar
+    var statusMenu = StatusMenu.defaults()
     var hiddenBar: HiddenBar
     var animationsEnabled: Bool
     var animationSpeed: Double
@@ -69,6 +70,7 @@ struct SettingsExport: Equatable {
     struct Focus: Codable, Equatable {
         var followsMouse: Bool
         var followsMouseOnlyFullyVisible: Bool = false
+        var clickFocusWithoutScrolling: Bool = false
         var edgeNavigationInterval: Double
         var raiseOnMouseFocus: Bool
         var lockModifier: FocusLockModifier
@@ -192,6 +194,7 @@ struct SettingsExport: Equatable {
         var dwindleGroupDragAcrossDisplays: DwindleGroupDrag? = .group
         var adoptNativeResize: Bool? = false
         var adoptNativeMoveAcrossDisplays: Bool? = false
+        var mouseWheelSensitivity: Double? = 1.0
     }
 
     struct StatusBar: Codable, Equatable {
@@ -199,6 +202,25 @@ struct SettingsExport: Equatable {
         var showAppNames: Bool
         var useWorkspaceId: Bool
         var showIcon: Bool? = true
+        var showLayout: Bool? = false
+    }
+
+    struct StatusMenu: Codable, Equatable {
+        var showControls: Bool?
+        var showControlHelp: Bool?
+        var showMenuItems: Bool?
+        var hiddenControls: [String]?
+        var hiddenMenuItems: [String]?
+
+        static func defaults() -> Self {
+            Self(
+                showControls: true,
+                showControlHelp: true,
+                showMenuItems: true,
+                hiddenControls: [],
+                hiddenMenuItems: []
+            )
+        }
     }
 
     struct HiddenBar: Codable, Equatable {
@@ -257,6 +279,8 @@ extension SettingsExport.Focus {
         followsMouse = try container.decode(Bool.self, forKey: .followsMouse)
         followsMouseOnlyFullyVisible = try container.decodeIfPresent(Bool.self, forKey: .followsMouseOnlyFullyVisible)
             ?? Self.defaults().followsMouseOnlyFullyVisible
+        clickFocusWithoutScrolling = try container.decodeIfPresent(Bool.self, forKey: .clickFocusWithoutScrolling)
+            ?? Self.defaults().clickFocusWithoutScrolling
         edgeNavigationInterval = try container.decodeIfPresent(Double.self, forKey: .edgeNavigationInterval)
             ?? Self.defaults().edgeNavigationInterval
         raiseOnMouseFocus = try container.decode(Bool.self, forKey: .raiseOnMouseFocus)

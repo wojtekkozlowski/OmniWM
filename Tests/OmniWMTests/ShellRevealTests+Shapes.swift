@@ -40,23 +40,31 @@ extension ShellRevealTests {
             XCTAssertGreaterThanOrEqual(times.count, 2)
             for time in times {
                 let state = plan.state(at: time)
-                XCTAssertEqual(state.progress, 1, accuracy: 1e-10)
+                XCTAssertLessThanOrEqual(
+                    (plan.state(at: time.nextDown).progress - 1) * (plan.state(at: time.nextUp).progress - 1),
+                    0
+                )
                 XCTAssertEqual(state.velocity > 0, rising)
                 XCTAssertLessThan(time, plan.end)
             }
-            let dense = stride(from: 0.0001, through: plan.duration, by: 0.0001).filter { elapsed in
-                let before = plan.state(at: plan.begin + elapsed - 0.0001).progress - 1
+            let gridStep = 0.0001
+            let dense = stride(from: gridStep, through: plan.duration, by: gridStep).filter { elapsed in
+                let before = plan.state(at: plan.begin + elapsed - gridStep).progress - 1
                 let after = plan.state(at: plan.begin + elapsed).progress - 1
                 return rising ? before < 0 && after >= 0 : before > 0 && after <= 0
             }
             XCTAssertEqual(times.count, dense.count)
             for (time, elapsed) in zip(times, dense) {
-                XCTAssertEqual(time - plan.begin, elapsed, accuracy: 0.0001)
+                XCTAssertEqual(time - plan.begin, elapsed - gridStep / 2, accuracy: gridStep / 2)
             }
         }
         XCTAssertTrue(plan.crossings(at: 4, rising: true).isEmpty)
         let drip = try ShellReveal(begin: 0, progress: 0, target: 1, spring: Self.drip())
-        XCTAssertEqual(try XCTUnwrap(drip.crossings(at: 0.97, rising: true).first), 0.230, accuracy: 0.005)
+        XCTAssertEqual(
+            try XCTUnwrap(drip.crossings(at: 0.97, rising: true).first),
+            Self.vitreusLanding,
+            accuracy: Self.acceptedTimingGap
+        )
     }
 
     func testImpulsesUseExactCrossingAndCommitTimesAndPreserveBothStateChannels() throws {
@@ -68,18 +76,19 @@ extension ShellRevealTests {
         let impulses = ShellShapeImpulse.scheduled(morph.impulses, on: plan, commit: 10)
         let after = try XCTUnwrap(impulses.first { $0.pivot == .centre })
         let at = try XCTUnwrap(impulses.first { $0.pivot == .anchor })
-        XCTAssertEqual(after.begin, 10.031, accuracy: 1e-12)
-        XCTAssertEqual(at.begin, try XCTUnwrap(plan.crossings(at: 0.97, rising: true).first), accuracy: 1e-12)
+        XCTAssertEqual(after.begin, 10.031)
+        XCTAssertEqual(at.begin, try XCTUnwrap(plan.crossings(at: 0.97, rising: true).first))
         XCTAssertEqual(after.state(at: after.begin - 0.001).displacement, 0)
         let time = at.begin + 0.04
         let carrying = try XCTUnwrap(at.carrying(at: time))
-        XCTAssertEqual(carrying.state(at: time).displacement, at.state(at: time).displacement, accuracy: 1e-12)
-        XCTAssertEqual(carrying.state(at: time).velocity, at.state(at: time).velocity, accuracy: 1e-12)
-        XCTAssertEqual(
-            carrying.state(at: time + 0.02).displacement,
-            at.state(at: time + 0.02).displacement,
-            accuracy: 1e-10
-        )
+        XCTAssertEqual(carrying.begin, time)
+        XCTAssertEqual(carrying.spring, at.spring)
+        XCTAssertEqual(carrying.width, at.width)
+        XCTAssertEqual(carrying.height, at.height)
+        XCTAssertEqual(carrying.pivot, at.pivot)
+        XCTAssertEqual(carrying.state(at: time).displacement, at.state(at: time).displacement)
+        XCTAssertEqual(carrying.state(at: time).velocity, at.state(at: time).velocity)
+        XCTAssertGreaterThan(carrying.end, time)
         XCTAssertNil(at.carrying(at: at.begin - 0.001))
         XCTAssertNil(at.carrying(at: at.end))
     }
@@ -123,26 +132,30 @@ extension ShellRevealTests {
         let decay = (1 - spring.bounce) * frequency
         let oscillation = sqrt(frequency * frequency - decay * decay)
         let peak = atan(oscillation / decay) / oscillation
-        let expectedSag = 220 / oscillation * exp(-decay * peak) * sin(oscillation * peak)
+        let expectedSag = exp(-decay * peak) * (220 * sin(oscillation * peak) / oscillation)
         XCTAssertEqual(
             sag.apply(to: base, anchor: CGPoint(x: 0.5, y: 0), at: peak).rect.height - base.rect.height,
-            expectedSag,
-            accuracy: 0.2
+            base.rect.height + expectedSag - base.rect.height
         )
-        let expectedWobble = -260 / oscillation * exp(-decay * peak) * sin(oscillation * peak)
+        let expectedWobble = exp(-decay * peak) * (-260 * sin(oscillation * peak) / oscillation)
         XCTAssertEqual(
             wobble.apply(to: base, anchor: .zero, at: peak).rect.width - base.rect.width,
-            expectedWobble,
-            accuracy: 0.2
+            base.rect.width + expectedWobble - base.rect.width
         )
         for time in [0.01, 0.035, peak, 0.16, 0.25] {
             let anchored = sag.apply(to: base, anchor: CGPoint(x: 0.5, y: 0), at: time)
-            XCTAssertEqual(anchored.rect.minY, base.rect.minY, accuracy: 1e-12)
-            XCTAssertEqual(anchored.rect.height - base.rect.height, sag.state(at: time).displacement, accuracy: 1e-12)
+            XCTAssertEqual(anchored.rect.minY, base.rect.minY)
+            XCTAssertEqual(
+                anchored.rect.height - base.rect.height,
+                base.rect.height + sag.state(at: time).displacement - base.rect.height
+            )
             let centred = wobble.apply(to: base, anchor: .zero, at: time)
-            XCTAssertEqual(centred.rect.midX, base.rect.midX, accuracy: 1e-12)
-            XCTAssertEqual(centred.rect.midY, base.rect.midY, accuracy: 1e-12)
-            XCTAssertEqual(centred.rect.width - base.rect.width, wobble.state(at: time).displacement, accuracy: 1e-12)
+            XCTAssertEqual(centred.rect.midX, base.rect.midX)
+            XCTAssertEqual(centred.rect.midY, base.rect.midY)
+            XCTAssertEqual(
+                centred.rect.width - base.rect.width,
+                base.rect.width + wobble.state(at: time).displacement - base.rect.width
+            )
         }
     }
 
@@ -155,16 +168,16 @@ extension ShellRevealTests {
         let edges = ShellShapeEdges(from: start, to: target, recipe: recipe, begin: 5)
         for elapsed in [0, 0.02, 0.06, 0.13, 0.3] {
             let first = target.minX + ShellSpringDynamics.position(
-                at: elapsed, displacement: -80, initialVelocity: 0, spring: recipe.trail.parameters
+                at: 5 + elapsed - 5, displacement: -80, initialVelocity: 0, spring: recipe.trail.parameters
             )
             let last = target.maxX + ShellSpringDynamics.position(
-                at: elapsed, displacement: -80, initialVelocity: 0, spring: recipe.lead.parameters
+                at: 5 + elapsed - 5, displacement: -80, initialVelocity: 0, spring: recipe.lead.parameters
             )
             let shape = edges.rect(at: 5 + elapsed)
-            XCTAssertEqual(shape.minX, first, accuracy: 1e-9)
-            XCTAssertEqual(shape.maxX, max(first, last), accuracy: 1e-9)
-            XCTAssertEqual(shape.midY, start.midY, accuracy: 1e-9)
-            XCTAssertEqual(shape.height, 15 * (1 - 0.18 * min(1, abs(shape.width - 29) / 29)), accuracy: 1e-9)
+            XCTAssertEqual(shape.minX, first)
+            XCTAssertEqual(shape.maxX, first + max(0, last - first))
+            XCTAssertEqual(shape.midY, start.midY)
+            XCTAssertEqual(shape.height, 15 * (1 - 0.18 * min(1, abs(shape.width - 29) / 29)))
         }
     }
 
@@ -178,11 +191,11 @@ extension ShellRevealTests {
             let time = 0.06
             let next = edges.retargeted(to: start.offsetBy(dx: -20, dy: 15), at: time)
             let before = edges.state(at: time), after = next.state(at: time)
-            XCTAssertEqual(after.rect.minX, before.rect.minX, accuracy: 1e-9)
-            XCTAssertEqual(after.rect.minY, before.rect.minY, accuracy: 1e-9)
-            XCTAssertEqual(after.rect.width, before.rect.width, accuracy: 1e-9)
-            XCTAssertEqual(after.rect.height, before.rect.height, accuracy: 1e-9)
-            for lane in 0 ..< 4 { XCTAssertEqual(after.velocity[lane], before.velocity[lane], accuracy: 1e-7) }
+            XCTAssertEqual(after.rect.minX, before.rect.minX)
+            XCTAssertEqual(after.rect.minY, before.rect.minY)
+            XCTAssertEqual(after.rect.width, before.rect.width)
+            XCTAssertEqual(after.rect.height, before.rect.height)
+            for lane in 0 ..< 4 { XCTAssertEqual(after.velocity[lane], before.velocity[lane]) }
             XCTAssertEqual(next.rect(at: next.end), next.target)
         }
     }

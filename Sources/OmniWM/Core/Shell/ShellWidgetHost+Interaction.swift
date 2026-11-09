@@ -325,6 +325,8 @@ extension ShellWidgetHost {
                 onDrag(.moved(point))
             case let .ended(point):
                 onDrag(.ended(point))
+            case .cancelled:
+                onDrag(.cancelled)
             }
         }
         surface.onTooltip = { [weak self, weak state] event in
@@ -340,7 +342,7 @@ extension ShellWidgetHost {
             onPreview(ShellPreviewRequest(
                 monitor: monitor,
                 target: event.target == 0 ? nil : state.text.string(event.target),
-                anchor: event.anchor?.frame
+                anchor: event.anchor
             ))
         }
     }

@@ -80,6 +80,7 @@ extension WMController {
     }
 
     func cleanupUIOnStop() {
+        niriEdgePictures.reset()
         windowSwitcherControllerStorage?.dismiss()
         workspaceBarRevealMonitor.stop()
         workspaceBarManager.cleanup()
@@ -90,7 +91,7 @@ extension WMController {
     }
 
     var statusBarRefreshIsEnabled: Bool {
-        statusBarController != nil && settings.statusBar.showWorkspaceName
+        statusBarController != nil && (settings.statusBar.showWorkspaceName || settings.statusBar.showLayout)
     }
 
     var hasWindowOrLayoutEventSubscribers: Bool {
@@ -154,7 +155,8 @@ extension WMController {
             monitorId: monitor.id,
             workspaceLabel: settings.workspaces.displayName(for: workspace.name),
             workspaceRawName: workspace.name,
-            focusedAppName: focusedAppName
+            focusedAppName: focusedAppName,
+            layout: workspaceManager.activeLayoutKind(for: workspace.id)
         )
     }
 
@@ -165,6 +167,7 @@ extension WMController {
             forceReload: forceIconReload
         )
         pruneHiddenWorkspaceBarMonitorIds()
+        workspaceManager.invalidateNiriCachedPrimarySpans()
         workspaceManager.invalidateAllLayouts()
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)
         surfaceReconciler.noteWorldChanged()

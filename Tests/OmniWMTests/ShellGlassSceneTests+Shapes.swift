@@ -95,9 +95,9 @@ extension ShellGlassSceneTests {
         for layer in layers {
             let spring = try XCTUnwrap(layer.animation(forKey: channel.key) as? CASpringAnimation, channel.key)
             XCTAssertEqual(spring.keyPath, channel.keyPath)
-            XCTAssertEqual(spring.stiffness, expected.stiffness, accuracy: 1e-9)
-            XCTAssertEqual(spring.damping, expected.damping, accuracy: 1e-9)
-            XCTAssertEqual(spring.mass, expected.mass, accuracy: 1e-9)
+            XCTAssertEqual(spring.stiffness, expected.stiffness)
+            XCTAssertEqual(spring.damping, expected.damping)
+            XCTAssertEqual(spring.mass, expected.mass)
             begins.insert(spring.beginTime)
         }
         return begins
@@ -161,7 +161,7 @@ extension ShellGlassSceneTests {
             let rows = [40, 120]
             let settled = try renderer.render(paused: begin + 10)
             let offsets = rows.map { (Self.crossings(settled, width: 240, row: $0).first ?? .nan) - 120 }
-            XCTAssertTrue(offsets.allSatisfy { abs($0) <= 1.5 }, "\(offsets)")
+            XCTAssertTrue(offsets.allSatisfy { abs($0) <= ShellOffscreenRenderer.pixel / 2 }, "\(offsets)")
             for elapsed in [0.03, 0.08, 0.16, 0.3] {
                 let bytes = try renderer.render(paused: begin + elapsed)
                 let drawn = try rows.map { try XCTUnwrap(Self.crossings(bytes, width: 240, row: $0).first) }
@@ -169,7 +169,12 @@ extension ShellGlassSceneTests {
                     let analytic = try 120 + ShellSpringDynamics.position(
                         at: elapsed, displacement: -100, initialVelocity: 0, spring: Self.spring(motion)
                     )
-                    XCTAssertEqual(drawn[index], analytic + offsets[index], accuracy: 1, "t=\(elapsed) shape \(index)")
+                    XCTAssertEqual(
+                        drawn[index],
+                        analytic + offsets[index],
+                        accuracy: ShellOffscreenRenderer.pixel,
+                        "t=\(elapsed) shape \(index)"
+                    )
                 }
                 if elapsed == 0.08 { XCTAssertGreaterThan(abs(drawn[1] - drawn[0]), 10) }
             }
@@ -211,13 +216,13 @@ extension ShellGlassSceneTests {
             for (index, sample) in samples.enumerated() {
                 XCTAssertEqual(sample.map(\.count), [2, 2], "sample \(index)")
                 for (hole, strip) in zip(sample[0], sample[1]) {
-                    XCTAssertEqual(strip, hole, accuracy: 1, "sample \(index): \(sample)")
+                    XCTAssertEqual(strip, hole, accuracy: ShellOffscreenRenderer.pixel, "sample \(index): \(sample)")
                 }
             }
             for (edge, expected) in zip(samples[0][0] + samples[6][0], [16.0, 80, 6, 90]) {
-                XCTAssertEqual(edge, expected, accuracy: 0.5)
+                XCTAssertEqual(edge, expected, accuracy: ShellOffscreenRenderer.pixel / 2)
             }
-            XCTAssertEqual(samples[3][0][0], samples[2][0][0], accuracy: 0.5)
+            XCTAssertEqual(samples[3][0][0], samples[2][0][0])
             XCTAssertTrue((16.5 ... 25.5).contains(samples[2][0][0]), "\(samples[2])")
         }
     }
@@ -304,7 +309,7 @@ extension ShellGlassSceneTests {
 
     func testShapeSpringsGiveWayToRevealOwnedKeys() throws {
         let body = ShellGlassBody()
-        guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+        guard body.nativeAvailable else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
         let recipe = try XCTUnwrap(ShellGlassRecipe(Self.thin))
         let look = paint()
         func place(_ rect: CGRect, _ animation: ShellAnimation?) {

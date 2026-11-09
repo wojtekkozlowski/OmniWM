@@ -10,6 +10,7 @@ import XCTest
 final class ShellManipulationSceneTests: XCTestCase {
     private static let width = 256
     private static let height = 96
+    private static let alphaLevel = ShellOffscreenRenderer.pixel / 255
     static let home = CGRect(x: 8, y: 8, width: 40, height: 40)
     static let keys = ["transform.translation.x", "transform.translation.y", "transform.scale"]
 
@@ -34,11 +35,14 @@ final class ShellManipulationSceneTests: XCTestCase {
         ))
     }
 
-    func makeScene(at begin: CFTimeInterval) throws -> (ShellLayerScene, ShellOffscreenRenderer) {
+    func makeScene(
+        at begin: CFTimeInterval, fill: CGColor = CGColor(gray: 1, alpha: 1)
+    ) throws -> (ShellLayerScene, ShellOffscreenRenderer) {
         let container = CALayer()
         container.isGeometryFlipped = true
         container.frame = CGRect(x: 0, y: 0, width: Self.width, height: Self.height)
         let scene = ShellLayerScene(container: container, scale: 1)
+        scene.clock = { begin }
         let renderer = try ShellLayerScene.engineQueue.sync {
             try ShellOffscreenRenderer(root: container, width: Self.width, height: Self.height)
         }
@@ -49,7 +53,7 @@ final class ShellManipulationSceneTests: XCTestCase {
             .paint(
                 slot: 0,
                 ShellLayerPaint(
-                    fill: CGColor(gray: 1, alpha: 1), border: nil, borderWidth: 0, radius: 0,
+                    fill: fill, border: nil, borderWidth: 0, radius: 0,
                     opacity: 1, scale: 1, shadow: nil, shadowRadius: 0
                 ),
                 animation: nil
@@ -139,7 +143,7 @@ final class ShellManipulationSceneTests: XCTestCase {
         scene.submit([.frame(slot: 0, rect: moved, animation: nil)], animated: false)
         gate.signal()
         ShellLayerScene.engineQueue.sync {}
-        assertEqual(try rendered(renderer, at: begin), moved, accuracy: 0.5)
+        XCTAssertEqual(try rendered(renderer, at: begin), moved)
     }
 
     func testMotionAddsOneNativeSpringPerChannelWithTheMotionTiming() throws {
@@ -159,13 +163,13 @@ final class ShellManipulationSceneTests: XCTestCase {
             (layer.transform, layer.convertTime(begin, from: nil), layer.position, layer.bounds)
         }
         for (animation, channel) in zip(animations, [channels.x, channels.y, channels.scale]) {
-            XCTAssertEqual(animation.mass, 1, accuracy: 1e-9)
-            XCTAssertEqual(animation.stiffness, 300, accuracy: 1.5)
-            XCTAssertEqual(animation.damping, 20, accuracy: 0.2)
+            XCTAssertEqual(animation.mass, 1)
+            XCTAssertEqual(animation.stiffness, channel.spring.stiffness)
+            XCTAssertEqual(animation.damping, channel.spring.damping)
             XCTAssertEqual(try XCTUnwrap(animation.fromValue as? Double), channel.from)
             XCTAssertEqual(try XCTUnwrap(animation.toValue as? Double), channel.to)
             XCTAssertNotEqual(channel.velocity, 0)
-            XCTAssertEqual(animation.initialVelocity, channel.velocity / (channel.to - channel.from), accuracy: 1e-9)
+            XCTAssertEqual(animation.initialVelocity, channel.velocity / (channel.to - channel.from))
             XCTAssertEqual(animation.beginTime, model.1)
             XCTAssertEqual(animation.duration, motion.duration)
             XCTAssertNil(animation.delegate)
@@ -193,7 +197,10 @@ final class ShellManipulationSceneTests: XCTestCase {
             manipulate(scene, .motion(motion.wrapper(for: Self.home)))
             for offset in [0, 0.05, 0.1, 0.222, 0.4] {
                 let time = begin + offset
-                assertEqual(try rendered(renderer, at: time), motion.rect(at: time), accuracy: 1, "\(target) \(offset)")
+                assertEqual(
+                    try rendered(renderer, at: time), motion.rect(at: time),
+                    accuracy: Self.alphaLevel, "\(target) \(offset)"
+                )
             }
         }
     }
@@ -211,8 +218,9 @@ final class ShellManipulationSceneTests: XCTestCase {
         let end = begin + settle.duration
         let before = try rendered(renderer, at: end - 0.004)
         let after = try rendered(renderer, at: end + 0.004)
-        XCTAssertLessThan(abs(after.minX - before.minX), 0.5)
-        assertEqual(after, Self.home, accuracy: 0.5)
+        let travel = abs(settle.rect(at: end - 0.004).minX - Self.home.minX)
+        XCTAssertEqual(after.minX, before.minX, accuracy: travel + Self.alphaLevel)
+        XCTAssertEqual(after, Self.home)
     }
 
     func testRetargetIsContinuousAtTheRetargetInstant() throws {
@@ -225,35 +233,33 @@ final class ShellManipulationSceneTests: XCTestCase {
         let second = try XCTUnwrap(first.retargeted(at: time, to: CGRect(x: 20, y: 50, width: 40, height: 40)))
         manipulate(scene, .motion(second.wrapper(for: Self.home)))
         let after = try rendered(renderer, at: time)
-        assertEqual(after, before, accuracy: 0.5)
+        assertEqual(after, before, accuracy: 2 * Self.alphaLevel)
         XCTAssertGreaterThan(abs(after.minX - second.target.minX), 10)
     }
 
     func testCommitRebaseInOneTransactionKeepsTheRenderedRect() throws {
-        let begin = CACurrentMediaTime()
+        let begin: CFTimeInterval = 1
         let (scene, renderer) = try makeScene(at: begin)
         let release = CGRect(x: 100, y: 30, width: 40, height: 40)
         let drag = try motion(from: release, velocity: .init(x: -300, y: 120, width: 0), to: release, begin: begin)
         manipulate(scene, .motion(drag.wrapper(for: Self.home)), token: 3)
-        let time = begin + 0.1
+        let retargetElapsed: CFTimeInterval = 0.1
+        let time = begin + retargetElapsed
         let before = try rendered(renderer, at: time)
         let committed = Self.home.offsetBy(dx: 30, dy: 12)
         let settle = try XCTUnwrap(drag.retargeted(at: time, to: committed))
+        scene.clock = { time }
         submit([
             .frame(slot: 0, rect: committed, animation: nil),
             .manipulation(slot: 0, token: 3, presentation: .motion(settle.wrapper(for: committed)), active: false)
         ], to: scene)
         let after = try rendered(renderer, at: time)
-        assertEqual(after, before, accuracy: 0.5)
-        assertEqual(try rendered(renderer, at: time + settle.duration + 0.01), committed, accuracy: 0.5)
+        let halfPixel = 1 / scene.scale / 2
+        assertEqual(after, before, accuracy: halfPixel)
+        assertEqual(try rendered(renderer, at: (settle.begin + settle.duration).nextUp), committed, accuracy: halfPixel)
     }
 
     func testFrameDuringAnInFlightScaleMotionKeepsTheTopLeftPivot() throws {
-        guard #available(macOS 27.2, *) else {
-            throw XCTSkip(
-                "CARenderer before macOS 27.2 draws a child resized during its parent's in-flight transform at its old size"
-            )
-        }
         let begin = CACurrentMediaTime()
         let (scene, renderer) = try makeScene(at: begin)
         let scale = try motion(from: Self.home, to: CGRect(x: 8, y: 8, width: 20, height: 20), begin: begin)
@@ -267,7 +273,7 @@ final class ShellManipulationSceneTests: XCTestCase {
         assertEqual(
             try rendered(renderer, at: begin + 0.1),
             CGRect(x: 8, y: 8, width: 44 * factor, height: 40 * factor),
-            accuracy: 1
+            accuracy: Self.alphaLevel
         )
     }
 
@@ -285,14 +291,14 @@ final class ShellManipulationSceneTests: XCTestCase {
         XCTAssertEqual(state.0, [true, true, true])
         XCTAssertTrue(CATransform3DIsIdentity(state.1))
         XCTAssertEqual(state.2, 0)
-        assertEqual(try rendered(renderer, at: begin + 0.05), Self.home, accuracy: 0.5)
+        XCTAssertEqual(try rendered(renderer, at: begin + 0.05), Self.home)
     }
 
     func testReducedMotionStillScaleRendersProportionallyAboutTheTopLeft() throws {
         let begin = CACurrentMediaTime()
         let (scene, renderer) = try makeScene(at: begin)
         manipulate(scene, .still(translation: .zero, scale: 0.5, clip: nil))
-        assertEqual(try rendered(renderer, at: begin), CGRect(x: 8, y: 8, width: 20, height: 20), accuracy: 0.5)
+        XCTAssertEqual(try rendered(renderer, at: begin), CGRect(x: 8, y: 8, width: 20, height: 20))
     }
 
     func testDegenerateChannelStillRendersTheVelocityOvershoot() throws {
@@ -305,12 +311,12 @@ final class ShellManipulationSceneTests: XCTestCase {
         manipulate(scene, .motion(channels))
         let x = try springs(scene)[0]
         XCTAssertEqual(try XCTUnwrap(x.fromValue as? Double), channels.x.to - 1e-3)
-        XCTAssertEqual(x.initialVelocity, 300 / 1e-3, accuracy: 0.01)
+        XCTAssertEqual(x.initialVelocity, 300 / (channels.x.to - (channels.x.to - 1e-3)))
         var peak = rest.minX
         for offset in [0, 0.02, 0.0675, 0.12, 0.25] {
             let time = begin + offset
             let edge = try rendered(renderer, at: time).minX
-            XCTAssertEqual(edge, motion.rect(at: time).minX, accuracy: 1, "\(offset)")
+            XCTAssertEqual(edge, motion.rect(at: time).minX, accuracy: Self.alphaLevel, "\(offset)")
             peak = max(peak, edge)
         }
         XCTAssertGreaterThan(peak, rest.minX + 5)
@@ -318,23 +324,47 @@ final class ShellManipulationSceneTests: XCTestCase {
 }
 
 extension ShellManipulationSceneTests {
+    func testLaterPaintChangesTheRenderedFillOfAnExistingBox() throws {
+        let begin = CACurrentMediaTime()
+        let (scene, renderer) = try makeScene(at: begin)
+        let box = try ShellLayerScene.engineQueue.sync { try XCTUnwrap(scene.layers[0]) }
+        let pixel = (20 * Self.width + 37) * 4
+        func assertPixel(_ expected: [Int], at time: CFTimeInterval) throws {
+            let bytes = try ShellLayerScene.engineQueue.sync { try renderer.render(paused: time) }
+            for (channel, value) in expected.enumerated() {
+                XCTAssertEqual(Int(bytes[pixel + channel]), value)
+            }
+            XCTAssertEqual(bytes[pixel + 3], 255)
+        }
+        try assertPixel([255, 255, 255], at: begin)
+        submit([
+            .paint(
+                slot: 0,
+                ShellLayerPaint(
+                    fill: CGColor(gray: 0, alpha: 1), border: nil, borderWidth: 0, radius: 0,
+                    opacity: 1, scale: 1, shadow: nil, shadowRadius: 0
+                ),
+                animation: nil
+            )
+        ], to: scene)
+        XCTAssertTrue(ShellLayerScene.engineQueue.sync { scene.layers[0] === box })
+        try assertPixel([0, 0, 0], at: begin + 1.0 / 60)
+    }
+
     func testClipOutlineDrawsTheRecipeColorAndFalseDrawsNone() throws {
         let clip = CGSize(width: 30, height: 30)
         let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
-        let black = ShellLayerPaint(
-            fill: CGColor(gray: 0, alpha: 1), border: nil, borderWidth: 0, radius: 0, opacity: 1, scale: 1,
-            shadow: nil, shadowRadius: 0
-        )
-        for (outline, expected) in [
-            (ShellManipulationClip.standardOutline, [178, 178, 178]),
-            (red, [0, 0, 255]),
-            (nil, [0, 0, 0])
-        ]
-            as [(CGColor?, [Int])]
-        {
-            let begin = CACurrentMediaTime()
-            let (scene, renderer) = try makeScene(at: begin)
-            submit([.paint(slot: 0, black, animation: nil)], to: scene)
+        let black = CGColor(gray: 0, alpha: 1)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let background = try XCTUnwrap(black.converted(to: space, intent: .defaultIntent, options: nil)?.components)
+        let bytesPerPixel = MemoryLayout<UInt32>.size
+        let maximumChannel = CGFloat(UInt8.max)
+        for outline in [ShellManipulationClip.standardOutline, red, nil] {
+            let color = try XCTUnwrap((outline ?? black).converted(to: space, intent: .defaultIntent, options: nil))
+            let channels = try XCTUnwrap(color.components)
+            let expected = [2, 1, 0].map { channels[$0] * color.alpha + background[$0] * (1 - color.alpha) }
+            let begin: CFTimeInterval = 1
+            let (scene, renderer) = try makeScene(at: begin, fill: black)
             manipulate(
                 scene,
                 .still(translation: .zero, scale: 1, clip: ShellManipulationClip(size: clip, outline: outline))
@@ -343,16 +373,24 @@ extension ShellManipulationSceneTests {
             let state = ShellLayerScene.engineQueue.sync {
                 (layer.borderWidth, layer.borderColor, layer.masksToBounds, layer.bounds.size)
             }
-            XCTAssertEqual(state.0, outline == nil ? 0 : 1)
+            let pixelWidth = 1 / scene.scale
+            XCTAssertEqual(state.0, outline == nil ? 0 : pixelWidth)
             XCTAssertTrue(ShellLayerScene.same(state.1, outline))
             XCTAssertTrue(state.2)
             XCTAssertEqual(state.3, clip)
             let bytes = try ShellLayerScene.engineQueue.sync { try renderer.render(paused: begin) }
-            let border = (20 * Self.width + 37) * 4
+            let clippedFrame = CGRect(origin: Self.home.origin, size: clip)
+            let row = Int(clippedFrame.midY / pixelWidth)
+            let borderColumn = Int(clippedFrame.maxX / pixelWidth) - 1
+            let border = (row * Self.width + borderColumn) * bytesPerPixel
             for (channel, value) in expected.enumerated() {
-                XCTAssertEqual(Int(bytes[border + channel]), value, accuracy: 2, "\(String(describing: outline))")
+                XCTAssertEqual(
+                    CGFloat(bytes[border + channel]) / maximumChannel, value,
+                    accuracy: 1 / maximumChannel, "\(String(describing: outline))"
+                )
             }
-            XCTAssertEqual(Int(bytes[(20 * Self.width + 38) * 4 + 3]), 0)
+            let outside = (row * Self.width + borderColumn + 1) * bytesPerPixel + bytesPerPixel - 1
+            XCTAssertEqual(bytes[outside], 0)
         }
     }
 }

@@ -16,8 +16,8 @@ final class RuntimeArchitectureTests: XCTestCase {
             config: config
         )
 
-        XCTAssertEqual(animation.value(at: startTime), 0.0, accuracy: 0.000001)
-        XCTAssertEqual(animation.value(at: startTime + config.duration), 1.0, accuracy: 0.000001)
+        XCTAssertEqual(animation.value(at: startTime), 0.0)
+        XCTAssertEqual(animation.value(at: startTime + config.duration), 1.0)
         XCTAssertTrue(animation.isComplete(at: startTime + config.duration))
     }
 
@@ -35,7 +35,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         for step in 0 ... 40 {
             let time = startTime + config.duration * Double(step) / 40.0
             let value = animation.value(at: time)
-            XCTAssertGreaterThanOrEqual(value + 0.000001, previous)
+            XCTAssertGreaterThanOrEqual(value, previous)
             previous = value
         }
 
@@ -475,11 +475,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             activeRequestId: fixture.requestId
         )
 
-        XCTAssertNotEqual(
-            controller.workspaceManager.niriViewportState(for: workspaceId).viewOffset,
-            300,
-            accuracy: 0.001
-        )
+        XCTAssertLessThanOrEqual(controller.workspaceManager.niriViewportState(for: workspaceId).viewOffset, 0)
     }
 
     @MainActor
@@ -540,8 +536,7 @@ final class RuntimeArchitectureTests: XCTestCase {
 
         XCTAssertEqual(
             controller.workspaceManager.niriViewportState(for: workspaceId).viewOffset,
-            300,
-            accuracy: 0.001
+            300
         )
         XCTAssertFalse(controller.workspaceManager.animationDriver.hasMotion(in: workspaceId))
 
@@ -556,8 +551,7 @@ final class RuntimeArchitectureTests: XCTestCase {
 
         XCTAssertEqual(
             controller.workspaceManager.niriViewportState(for: workspaceId).viewOffset,
-            300,
-            accuracy: 0.001
+            300
         )
         XCTAssertFalse(controller.workspaceManager.animationDriver.hasMotion(in: workspaceId))
 
@@ -571,11 +565,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             appFullscreen: false
         )
 
-        XCTAssertNotEqual(
-            controller.workspaceManager.niriViewportState(for: workspaceId).viewOffset,
-            300,
-            accuracy: 0.001
-        )
+        XCTAssertLessThanOrEqual(controller.workspaceManager.niriViewportState(for: workspaceId).viewOffset, 0)
     }
 
     @MainActor
@@ -854,11 +844,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             to: workspaceId
         )
         _ = engine.addWindow(token: token, to: workspaceId, activeWindowFrame: nil)
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -902,11 +888,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             to: workspaceId,
             afterSelection: nil
         ))
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -1202,11 +1184,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             line: line
         )
 
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -1724,11 +1702,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         ))
         node.frame = targetFrame
         node.renderedFrame = targetFrame
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -1785,11 +1759,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         _ = engine.addWindow(token: token, to: workspaceId, activeWindowFrame: nil)
         let frames = engine.calculateLayout(for: workspaceId, screen: monitor.visibleFrame)
         let targetFrame = try XCTUnwrap(frames[token])
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -1880,11 +1850,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         _ = engine.addWindow(token: token, to: workspaceId, activeWindowFrame: nil)
         let frames = engine.calculateLayout(for: workspaceId, screen: monitor.visibleFrame)
         let targetFrame = try XCTUnwrap(frames[token])
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -2590,15 +2556,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         )
         controller.workspaceManager.invalidateLayout(for: [workspaceId])
 
-        for _ in 0 ..< 8 {
-            if let task = controller.layoutRefreshController.layoutState.activeRefreshTask {
-                await task.value
-            } else if controller.layoutRefreshController.layoutState.pendingRefresh == nil {
-                break
-            } else {
-                await Task.yield()
-            }
-        }
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
 
         XCTAssertFalse(ranCurrentAction)
         XCTAssertTrue(ranInvalidatedAction)
@@ -2610,11 +2568,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         let workspaceId = try XCTUnwrap(
             controller.workspaceManager.workspaceId(for: "1", createIfMissing: true)
         )
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -3173,15 +3127,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             try XCTUnwrap(mergedRefresh.followUpRefresh).suppressesWindowActivation
         )
 
-        for _ in 0 ..< 8 {
-            if let task = controller.layoutRefreshController.layoutState.activeRefreshTask {
-                await task.value
-            } else if controller.layoutRefreshController.layoutState.pendingRefresh == nil {
-                break
-            } else {
-                await Task.yield()
-            }
-        }
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
 
         let secondToken = try XCTUnwrap(followUpToken)
         XCTAssertNotNil(engine.findNode(for: firstToken, in: workspaceId))
@@ -3203,11 +3149,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             windowId: 765_113,
             to: workspaceId
         )
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -3246,11 +3188,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             windowId: 765_160,
             to: workspaceId
         )
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -4026,12 +3964,13 @@ final class RuntimeArchitectureTests: XCTestCase {
         controller.workspaceManager.setManualLayoutOverride(.forceFloat, for: token)
         controller.axManager.confirmFrameWrite(for: windowId, frame: targetFrame)
         XCTAssertEqual(controller.axManager.lastAppliedFrame(for: windowId), targetFrame)
+        let staleReference = try XCTUnwrap(staleEntry.axRef)
         controller.layoutRefreshController.completePendingRevealTransaction(
             with: Self.frameResult(
                 requestId: 1,
                 pid: pid,
                 windowId: windowId,
-                expectedWindow: staleEntry.axRef,
+                expectedWindow: staleReference,
                 targetFrame: targetFrame,
                 currentFrameHint: nil
             ),
@@ -4086,12 +4025,13 @@ final class RuntimeArchitectureTests: XCTestCase {
         )
         _ = controller.workspaceManager.beginManagedFocusRequest(focusToken, in: workspaceId, requestId: 99)
 
+        let reference = try XCTUnwrap(entry.axRef)
         controller.layoutRefreshController.completePendingRevealTransaction(
             with: Self.frameResult(
                 requestId: 1,
                 pid: pid,
                 windowId: windowId,
-                expectedWindow: entry.axRef,
+                expectedWindow: reference,
                 targetFrame: targetFrame,
                 currentFrameHint: nil
             ),
@@ -4139,12 +4079,13 @@ final class RuntimeArchitectureTests: XCTestCase {
             )
         )
 
+        let reference = try XCTUnwrap(entry.axRef)
         controller.layoutRefreshController.completePendingRevealTransaction(
             with: Self.frameResult(
                 requestId: 1,
                 pid: pid,
                 windowId: windowId,
-                expectedWindow: entry.axRef,
+                expectedWindow: reference,
                 targetFrame: targetFrame,
                 currentFrameHint: nil
             ),
@@ -4205,13 +4146,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             : .right
 
         _ = controller.niriLayoutHandler.focusNeighbor(direction: forwardDirection)
-        for _ in 0 ..< 40 where focusedTokens.last != secondToken {
-            if let refreshTask = controller.layoutRefreshController.layoutState.activeRefreshTask {
-                await refreshTask.value
-            } else {
-                await Task.yield()
-            }
-        }
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
 
         XCTAssertEqual(controller.workspaceManager.niriViewportState(for: workspaceId).selectedNodeId, secondNode.id)
         XCTAssertEqual(controller.workspaceManager.lastFocusedToken(in: workspaceId), secondToken)
@@ -4352,11 +4287,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         let forwardDirection: Direction = orientation == .vertical ? .up : .right
         let backwardDirection: Direction = orientation == .vertical ? .down : .left
 
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -4423,11 +4354,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             engine.setSelectedNode(firstLeaf, in: workspaceId)
         }
 
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -4481,11 +4408,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         _ = engine.addWindow(token: firstToken, to: workspaceId, activeWindowFrame: nil)
         _ = engine.addWindow(token: secondToken, to: workspaceId, activeWindowFrame: nil)
 
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .immediateRelayout,
@@ -4555,7 +4478,7 @@ final class RuntimeArchitectureTests: XCTestCase {
 
         XCTAssertEqual(state.selectedNodeId, secondNode.id)
         XCTAssertEqual(state.activeColumnIndex, 0)
-        XCTAssertEqual(state.viewOffset, -16.0, accuracy: 0.001)
+        XCTAssertEqual(state.viewOffset, -16.0)
         XCTAssertFalse(state.hasPendingOffsetAnimation)
     }
 
@@ -5053,7 +4976,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         XCTAssertFalse(engine.hasAnyColumnAnimationsRunning(in: workspaceId))
         XCTAssertFalse(engine.hasAnyWindowAnimationsRunning(in: workspaceId))
         XCTAssertFalse(patchedState.hasPendingOffsetAnimation)
-        XCTAssertEqual(patchedViewOrigin, viewOrigin, accuracy: 0.001)
+        XCTAssertEqual(patchedViewOrigin, viewOrigin)
         XCTAssertEqual(patchedState.selectedNodeId, newNode.id)
     }
 
@@ -5677,7 +5600,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         XCTAssertEqual(finalColumns[1].windowNodes.map(\.token), [tokens[1]])
         XCTAssertEqual(finalState.selectedNodeId, stateBeforeRemoval.selectedNodeId)
         XCTAssertEqual(finalState.activeColumnIndex, stateBeforeRemoval.activeColumnIndex)
-        XCTAssertEqual(finalState.viewOffset, stateBeforeRemoval.viewOffset, accuracy: 0.001)
+        XCTAssertEqual(finalState.viewOffset, stateBeforeRemoval.viewOffset)
         XCTAssertFalse(finalState.hasPendingOffsetAnimation)
     }
 
@@ -5687,11 +5610,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         let workspaceId = try XCTUnwrap(
             controller.workspaceManager.workspaceId(for: "1", createIfMissing: true)
         )
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         controller.layoutRefreshController.layoutState.activeRefreshTask = blocker
         controller.layoutRefreshController.layoutState.activeRefresh = .init(
             kind: .relayout,
@@ -6084,6 +6003,8 @@ final class RuntimeArchitectureTests: XCTestCase {
     @MainActor
     func testFloatDemotionHysteresisIgnoresTransientMisreadReasons() throws {
         let controller = Self.controller()
+        var now = ContinuousClock.now
+        controller.floatDemotionTracker.now = { now }
         let ws = try XCTUnwrap(controller.workspaceManager.workspaceId(for: "1", createIfMissing: true))
         _ = controller.workspaceManager.focusWorkspace(named: "1")
         controller.niriLayoutHandler.enableNiriLayout()
@@ -6137,7 +6058,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             guardedEntries.append((reason, entry))
         }
 
-        Thread.sleep(forTimeInterval: 0.35)
+        now = now.advanced(by: FloatDemotionTracker.floatDemotionStabilityInterval)
 
         XCTAssertEqual(
             demotionMode([.accessoryWithoutClose], controlEntry),
@@ -6592,7 +6513,7 @@ final class RuntimeArchitectureTests: XCTestCase {
             lifecyclePhase: lifecyclePhase,
             observedState: .initial(workspaceId: workspaceId, monitorId: nil),
             desiredState: .initial(workspaceId: workspaceId, monitorId: nil, disposition: .tiling),
-            restoreIntent: nil
+            restoreWorkspaceId: nil
         )
     }
 
@@ -6788,7 +6709,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         XCTAssertEqual(finalColumns.count, 2, file: file, line: line)
         XCTAssertNil(engine.findNode(for: tokens[2], in: workspaceId), file: file, line: line)
         XCTAssertEqual(finalState.selectedNodeId, neighborNode.id, file: file, line: line)
-        XCTAssertEqual(finalOrigin, -gap, accuracy: 0.001, file: file, line: line)
+        XCTAssertEqual(finalOrigin, -gap, file: file, line: line)
         XCTAssertFalse(finalState.hasPendingOffsetAnimation, file: file, line: line)
         XCTAssertEqual(
             controller.workspaceManager.invariantViolationCountsDump(),
@@ -6805,40 +6726,13 @@ final class RuntimeArchitectureTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) async -> Bool {
-        for _ in 0 ..< 80 {
-            guard !Task.isCancelled else {
-                XCTFail("Window removal refresh wait was cancelled", file: file, line: line)
-                return false
-            }
-            let state = controller.layoutRefreshController.layoutState
-            if controller.workspaceManager.entry(for: removedToken) == nil,
-               state.activeRefreshTask == nil,
-               state.activeRefresh == nil,
-               state.pendingRefresh == nil
-            {
-                return true
-            }
-            do {
-                try await Task.sleep(for: .milliseconds(10))
-            } catch {
-                XCTFail("Window removal refresh wait was cancelled", file: file, line: line)
-                return false
-            }
-        }
-        guard !Task.isCancelled else {
-            XCTFail("Window removal refresh wait was cancelled", file: file, line: line)
+        await controller.axEventHandler.awaitPendingManagedReplacementBursts(for: [removedToken.pid])
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+        guard controller.workspaceManager.entry(for: removedToken) == nil else {
+            XCTFail("Window removal refresh finished with the window still tracked", file: file, line: line)
             return false
         }
-        let state = controller.layoutRefreshController.layoutState
-        if controller.workspaceManager.entry(for: removedToken) == nil,
-           state.activeRefreshTask == nil,
-           state.activeRefresh == nil,
-           state.pendingRefresh == nil
-        {
-            return true
-        }
-        XCTFail("Window removal refresh did not finish within 80 samples", file: file, line: line)
-        return false
+        return true
     }
 
     private enum NiriTabLocalViewportPosition {
@@ -6959,7 +6853,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         let newTabNode = try XCTUnwrap(engine.findNode(for: newTabToken, in: workspaceId), file: file, line: line)
         let patchedViewOrigin = patchedState.viewPosPixels(columns: finalColumns, gap: gap)
 
-        XCTAssertEqual(patchedViewOrigin, viewOrigin, accuracy: 0.001, file: file, line: line)
+        XCTAssertEqual(patchedViewOrigin, viewOrigin, file: file, line: line)
         XCTAssertFalse(patchedState.hasPendingOffsetAnimation, file: file, line: line)
         XCTAssertEqual(patchedState.selectedNodeId, newTabNode.id, file: file, line: line)
         XCTAssertEqual(
@@ -7182,14 +7076,14 @@ final class RuntimeArchitectureTests: XCTestCase {
         XCTAssertEqual(existingColumn.width, .fixed(targetColumnWidth))
         let geometry = controller.niriInteractionGeometry(for: rightMonitor)
         let fittedWidth = geometry.workingFrame.width - geometry.innerGap * 2
-        XCTAssertEqual(existingColumn.cachedWidth, fittedWidth, accuracy: 0.001)
+        XCTAssertEqual(existingColumn.cachedWidth, fittedWidth)
         XCTAssertTrue(existingColumn.hasManualSingleWindowWidthOverride)
 
         let plans = controller.workspaceManager.withEngineMutationScope {
             controller.niriLayoutHandler.layoutWithNiriEngine(activeWorkspaces: [rightWs])
         }
         XCTAssertFalse(plans.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(movedNode.renderedFrame?.width), fittedWidth, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(movedNode.renderedFrame?.width), fittedWidth)
     }
 
     @MainActor
@@ -7241,7 +7135,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         let gap = CGFloat(controller.workspaceManager.gaps)
         let expectedTargetWidth = (targetWorkingFrame.width - gap) * 0.5 - gap
         XCTAssertFalse(plans.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(movedNode.renderedFrame?.width), expectedTargetWidth, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(movedNode.renderedFrame?.width), expectedTargetWidth)
     }
 
     @MainActor
@@ -7312,7 +7206,7 @@ final class RuntimeArchitectureTests: XCTestCase {
         let gap = CGFloat(controller.workspaceManager.gaps)
         let expectedTargetWidth = (targetWorkingFrame.width - gap) * 0.5 - gap
         XCTAssertFalse(plans.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(movedNode.renderedFrame?.width), expectedTargetWidth, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(movedNode.renderedFrame?.width), expectedTargetWidth)
     }
 
     @MainActor
@@ -7803,14 +7697,13 @@ final class RuntimeArchitectureTests: XCTestCase {
     private static func assertFrame(
         _ actual: CGRect,
         equals expected: CGRect,
-        accuracy: CGFloat = 0.000001,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        XCTAssertEqual(actual.origin.x, expected.origin.x, accuracy: accuracy, file: file, line: line)
-        XCTAssertEqual(actual.origin.y, expected.origin.y, accuracy: accuracy, file: file, line: line)
-        XCTAssertEqual(actual.width, expected.width, accuracy: accuracy, file: file, line: line)
-        XCTAssertEqual(actual.height, expected.height, accuracy: accuracy, file: file, line: line)
+        XCTAssertEqual(actual.origin.x, expected.origin.x, file: file, line: line)
+        XCTAssertEqual(actual.origin.y, expected.origin.y, file: file, line: line)
+        XCTAssertEqual(actual.width, expected.width, file: file, line: line)
+        XCTAssertEqual(actual.height, expected.height, file: file, line: line)
     }
 
     @MainActor

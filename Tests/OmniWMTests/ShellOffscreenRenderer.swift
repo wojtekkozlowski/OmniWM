@@ -7,10 +7,12 @@ import QuartzCore
 import XCTest
 
 final class ShellOffscreenRenderer {
+    static let pixel = 1.0
+
     private let raster: ShellLayerRaster
 
     init(root: CALayer, width: Int, height: Int) throws {
-        guard ShellShaderGPU.device != nil else { throw XCTSkip("Metal is not available") }
+        guard ShellShaderGPU.device != nil else { throw MissingTestPrerequisite("Metal is not available") }
         raster = try ShellLayerRaster(root: root, width: width, height: height)
     }
 

@@ -13,7 +13,11 @@ extension ShellVitreusBarTests {
         var time = CACurrentMediaTime()
     }
 
-    private func markWorkspace(_ id: String, occupied: Bool = false, focused: Bool = false) -> ShellBarWorkspace {
+    private static let oneIconRun = 21.0
+
+    private func markWorkspace(
+        _ id: String, name: String? = nil, occupied: Bool = false, focused: Bool = false
+    ) -> ShellBarWorkspace {
         let items: [ShellBarItem] = occupied ? [ShellBarItem(
             id: "app-" + id, bundle: "test.app." + id, name: "App " + id, focused: focused,
             count: 1, hidden: 0, windows: [.init(
@@ -23,7 +27,7 @@ extension ShellVitreusBarTests {
                 hidden: false
             )]
         )] : []
-        return ShellBarWorkspace(id: id, name: "Room " + id, focused: focused, windows: items)
+        return ShellBarWorkspace(id: id, name: name ?? id, focused: focused, windows: items)
     }
 
     private func markData(active: String = "1", emptyActive: Bool = false) -> ShellBarData {
@@ -67,80 +71,174 @@ extension ShellVitreusBarTests {
         widget.invoke(action, event: event)
     }
 
+    func testIconsDragAndWorkspaceZonesAcceptDrops() throws {
+        let widget = try markWidget(markData())
+        let targets = widget.surface.targetFrames().map { (name: widget.text.string($0.target), drop: $0.drop) }
+        for id in ["1", "2", "3", "4"] {
+            XCTAssertTrue(targets.contains { $0.name == "workspace " + id && $0.drop }, id)
+        }
+        for id in ["1", "2", "4"] {
+            XCTAssertTrue(targets.contains { $0.name == "window app-" + id && !$0.drop }, id)
+        }
+    }
+
+    func testAWorkspacesDropAreaCoversItsIconsAndIgnoresTheGap() throws {
+        var data = markData()
+        let rest = try markWidget(data)
+        let area = try VitreusFixture.frame(rest, key: "workspace-drop-2")
+        let mark = try VitreusFixture.frame(rest, key: "workspace-hit-2")
+        let icon = try VitreusFixture.frame(rest, key: "workspace-icon-2-app-2")
+        XCTAssertLessThanOrEqual(area.minX, mark.minX)
+        XCTAssertGreaterThanOrEqual(area.maxX, icon.maxX)
+        data.drag = ShellBarDrag(sources: ["app-1"], gaps: [.init(workspace: "2", before: 2)])
+        let dragged = try markWidget(data)
+        XCTAssertEqual(try VitreusFixture.frame(dragged, key: "workspace-drop-2"), area)
+        XCTAssertLessThan(try VitreusFixture.frame(dragged, key: "workspace-icon-2-app-2").minX, icon.minX)
+    }
+
+    func testDragDimsItsSourceLightsItsTargetAndOpensAGapBetweenIcons() throws {
+        let unit = 1.35
+        var data = markData()
+        let extra = ShellBarItem(
+            id: "app-4b", bundle: "test.app.4b", name: "App 4b", focused: false,
+            count: 1, hidden: 0, windows: [.init(id: "window-4b", title: "Window 4b", focused: false, hidden: false)]
+        )
+        data.workspaces[3] = ShellBarWorkspace(
+            id: "4", name: "4", focused: false, windows: markWorkspace("4", occupied: true).windows + [extra]
+        )
+        let rest = try markWidget(data)
+        let restSquare = try VitreusFixture.frame(rest, key: "workspace-square-3")
+        let restFirst = try VitreusFixture.frame(rest, key: "workspace-icon-4-app-4")
+        let restSecond = try VitreusFixture.frame(rest, key: "workspace-icon-4-app-4b")
+        data.drag = ShellBarDrag(
+            sources: ["app-2"],
+            workspaces: ["3"],
+            icons: ["app-1"],
+            gaps: [.init(workspace: "4", before: 2)]
+        )
+        let widget = try markWidget(data)
+        XCTAssertEqual(try markPaint(widget, "workspace-glyph-2-app-2").opacity, 0.35)
+        XCTAssertGreaterThan(try VitreusFixture.frame(widget, key: "workspace-square-3").width, restSquare.width)
+        XCTAssertEqual(Double(try markPaint(widget, "workspace-icon-1-app-1").strokeWidth), floatStored(1.5 * unit))
+        let first = try VitreusFixture.frame(widget, key: "workspace-icon-4-app-4")
+        let second = try VitreusFixture.frame(widget, key: "workspace-icon-4-app-4b")
+        let shift = 0.2 * restFirst.width
+        let bound = CGFloat.floatRounding(operations: 8, at: restSecond.maxX)
+        XCTAssertEqual(first.minX, restFirst.minX - shift, accuracy: bound)
+        XCTAssertEqual(second.minX, restSecond.minX + shift, accuracy: bound)
+    }
+
     func testWorkspaceMarkSizesGapsAndRestingPillScaleWithTheBar() throws {
         for size in [1.0, 0.7] {
             let widget = try markWidget(markData(), size: size)
             let unit = 1.35 * size
             let shell = try VitreusFixture.frame(widget, key: "shell")
-            let origin = shell.minX + (16 + 25.5) * unit
+            let origin = shell.minX + 16 * unit
             let pill = try VitreusFixture.frame(widget, key: "workspace-pill-shape")
             Self.assertRect(pill, CGRect(x: origin, y: shell.midY - 7.5 * unit, width: 29 * unit, height: 15 * unit))
             let occupied = try VitreusFixture.frame(widget, key: "workspace-square-2")
             Self.assertRect(occupied, CGRect(
-                x: origin + 38 * unit, y: shell.midY - 6.25 * unit, width: 12.5 * unit, height: 12.5 * unit
+                x: origin + (38 + Self.oneIconRun) * unit, y: shell.midY - 6.25 * unit,
+                width: 12.5 * unit, height: 12.5 * unit
             ))
-            let next = try VitreusFixture.frame(widget, key: "workspace-square-4")
-            XCTAssertEqual(next.minX - occupied.maxX, 9 * unit, accuracy: 0.001)
-            XCTAssertFalse(Self.has(widget, "workspace-hit-3"))
-            let radius = try markPaint(widget, "workspace-square-2").cornerRadius
-            XCTAssertEqual(Double(radius), 3.75 * unit, accuracy: 0.001)
-            let hit = try VitreusFixture.frame(widget, key: "workspace-hit-2")
-            XCTAssertEqual(hit.width, 21.5 * unit, accuracy: 0.001)
-            XCTAssertEqual(hit.height, shell.height, accuracy: 0.001)
-            let activeHit = try VitreusFixture.frame(widget, key: "workspace-hit-1")
-            XCTAssertEqual(activeHit.maxX, hit.minX, accuracy: 0.001)
-            let overview = try VitreusFixture.frame(widget, key: "workspace-overview")
-            XCTAssertEqual(Float(overview.width), Float(26 * unit))
-            XCTAssertEqual(Float(overview.height), Float(26 * unit))
+            let empty = try VitreusFixture.frame(widget, key: "workspace-square-3")
             XCTAssertEqual(
-                widget.surface.command(at: CGPoint(x: overview.maxX - unit / 2, y: overview.midY)),
-                "toggle-overview"
+                empty.minX - occupied.maxX,
+                (9 + Self.oneIconRun) * unit,
+                accuracy: .floatRounding(operations: 11, at: empty.maxX)
+            )
+            XCTAssertEqual(empty.size, occupied.size)
+            let next = try VitreusFixture.frame(widget, key: "workspace-square-4")
+            XCTAssertEqual(next.minX - empty.maxX, 9 * unit, accuracy: .floatRounding(operations: 11, at: next.maxX))
+            let radius = try markPaint(widget, "workspace-square-2").cornerRadius
+            XCTAssertEqual(Double(radius), floatStored(3.75 * unit))
+            let hit = try VitreusFixture.frame(widget, key: "workspace-hit-2")
+            XCTAssertEqual(hit.width, floatStored(21.5 * unit))
+            XCTAssertEqual(hit.height, shell.height)
+            let activeHit = try VitreusFixture.frame(widget, key: "workspace-hit-1")
+            XCTAssertEqual(
+                activeHit.maxX + Self.oneIconRun * unit,
+                hit.minX,
+                accuracy: .floatRounding(operations: 7, at: hit.maxX)
             )
         }
     }
 
-    func testWorkspaceRowGrowsForOccupiedRoomsAndReservesTheHiddenPlusSlot() throws {
+    func testWorkspaceRowGrowsForEveryWorkspaceAndItsIcons() throws {
         var data = markData()
-        data.workspaces = (1 ... 10).map { markWorkspace(String($0), occupied: true, focused: $0 == 1) }
+        data.workspaces = (1 ... 9).map { markWorkspace(String($0), occupied: true, focused: $0 == 1) }
         let widget = try markWidget(data)
         let pill = try VitreusFixture.frame(widget, key: "shell")
-        XCTAssertEqual(pill.width, (450 + 271 - 128) * 1.35, accuracy: 0.001)
-        XCTAssertFalse(Self.has(widget, "workspace-new"))
-        let last = try VitreusFixture.frame(widget, key: "workspace-hit-10")
+        let row = 29 + 9 + 8 * (12.5 + 9) + 9 * Self.oneIconRun
+        XCTAssertEqual(pill.width, floatStored((450 + row - 128) * 1.35))
+        let last = try VitreusFixture.frame(widget, key: "workspace-hit-9")
         XCTAssertLessThan(last.maxX, pill.maxX - 16 * 1.35)
+    }
+
+    func testEveryWorkspaceShowsItsNameInATileThatFitsIt() throws {
+        var data = markData()
+        data.workspaces = [
+            markWorkspace("1", name: "Browser", occupied: true, focused: true),
+            markWorkspace("2", name: "Mail", occupied: true),
+            markWorkspace("3", name: "3")
+        ]
+        let widget = try markWidget(data)
+        let unit = 1.35
+        XCTAssertTrue(Set(["Browser", "Mail", "3"]).isSubset(of: widget.strings()))
+        for (id, square) in [("1", "workspace-pill-shape"), ("2", "workspace-square-2"), ("3", "workspace-square-3")] {
+            let text = try VitreusFixture.frame(widget, key: "workspace-name-text-" + id)
+            let tile = try VitreusFixture.frame(widget, key: square)
+            XCTAssertEqual(text.midX, floatStored(tile.midX), id)
+            XCTAssertEqual(text.midY, tile.midY, id)
+            XCTAssertLessThanOrEqual(text.width, tile.width, id)
+            let hit = try VitreusFixture.frame(widget, key: "workspace-hit-" + id)
+            XCTAssertEqual(hit.width, floatStored(tile.width + 9 * unit), id)
+        }
+        let pill = try VitreusFixture.frame(widget, key: "workspace-pill-shape")
+        let browser = try VitreusFixture.frame(widget, key: "workspace-name-text-1")
+        XCTAssertGreaterThan(pill.width, 29 * unit)
+        XCTAssertEqual(pill.width, floatStored(browser.width + 6 * unit))
+        XCTAssertEqual(try VitreusFixture.frame(widget, key: "workspace-square-3").width, 12.5 * unit)
+    }
+
+    func testTurningWorkspaceLabelsOffLeavesBlankMarksAtTheirOwnSizes() throws {
+        var data = markData()
+        data.workspaces = [
+            markWorkspace("1", name: "Browser", occupied: true, focused: true),
+            markWorkspace("2", name: "Mail", occupied: true),
+            markWorkspace("3", name: "Empty")
+        ]
+        data.style.labels = false
+        let widget = try markWidget(data)
+        let unit = 1.35
+        XCTAssertFalse(widget.strings().contains("Browser"))
+        XCTAssertFalse(Self.has(widget, "workspace-name-1"))
+        XCTAssertEqual(try VitreusFixture.frame(widget, key: "workspace-pill-shape").width, floatStored(29 * unit))
+        XCTAssertEqual(try VitreusFixture.frame(widget, key: "workspace-square-2").width, 12.5 * unit)
+        XCTAssertEqual(try VitreusFixture.frame(widget, key: "workspace-square-3").width, floatStored(8 * unit))
     }
 
     func testWorkspaceFlatBodiesDeclareReferenceOpacityRimsGradientAndGlow() throws {
         let widget = try markWidget(markData())
         let square = try markRecipe(widget, "workspace-mark-2")
         let pill = try markRecipe(widget, "workspace-pill")
-        let plus = try markRecipe(widget, "workspace-plus")
         XCTAssertTrue(square.flat)
         XCTAssertTrue(pill.flat)
-        XCTAssertTrue(plus.flat)
-        XCTAssertEqual(square.rim, 0.4, accuracy: 0.0001)
-        XCTAssertEqual(pill.rim, 0.55, accuracy: 0.0001)
-        XCTAssertEqual(plus.rim, 0.3, accuracy: 0.0001)
+        XCTAssertEqual(square.rim, 0.4)
+        XCTAssertEqual(pill.rim, 0.55)
         XCTAssertEqual(pill.gradientAngle, 90)
         let squarePaint = try markPaint(widget, "workspace-mark-2")
-        XCTAssertEqual(squarePaint.opacity, 0.4675, accuracy: 0.0001)
+        XCTAssertEqual(squarePaint.opacity, 0.4675)
         XCTAssertEqual(squarePaint.fill.role & 0xFF, UInt16(ShellRole.foreground.rawValue + 1))
         let pillPaint = try markPaint(widget, "workspace-pill")
-        XCTAssertEqual(pillPaint.opacity, 0.55, accuracy: 0.0001)
+        XCTAssertEqual(pillPaint.opacity, 0.55)
         XCTAssertTrue(pillPaint.gradientSpecified)
         XCTAssertEqual(pillPaint.gradientFrom.role & 0xFF, UInt16(ShellRole.secondaryContainerForeground.rawValue + 1))
         XCTAssertEqual(pillPaint.gradientTo.role & 0xFF, UInt16(ShellRole.accent.rawValue + 1))
-        XCTAssertEqual(pillPaint.shadowRadius, 7 * 1.35, accuracy: 0.001)
+        XCTAssertEqual(pillPaint.shadowRadius, 7 * 1.35)
         XCTAssertEqual(pillPaint.shadow.role & 0xFF, UInt16(ShellRole.accent.rawValue + 1))
-        XCTAssertEqual(Double(pillPaint.shadow.role >> 8) / 255, 0.3, accuracy: 0.003)
+        XCTAssertEqual(Double(pillPaint.shadow.role >> 8) / 255, (0.3 * 255).rounded() / 255)
         XCTAssertEqual(pill.shadowOffset, .zero)
-        let plusHorizontal = try VitreusFixture.frame(widget, key: "workspace-plus-h")
-        let plusVertical = try VitreusFixture.frame(widget, key: "workspace-plus-v")
-        XCTAssertEqual(plusHorizontal.width, 14 * 0.62 * 1.35, accuracy: 0.001)
-        XCTAssertEqual(plusHorizontal.height, 1.6 * 1.35, accuracy: 0.001)
-        XCTAssertEqual(plusHorizontal.midX, plusVertical.midX, accuracy: 0.001)
-        XCTAssertEqual(plusHorizontal.midY, plusVertical.midY, accuracy: 0.001)
-        XCTAssertEqual(plusHorizontal.width, plusVertical.height, accuracy: 0.001)
     }
 
     func testWorkspacePillDeclaresIndependentLeadAndTrailAndKeepsMovingNatively() throws {
@@ -151,12 +249,12 @@ extension ShellVitreusBarTests {
         let paint = widget.surface.layout.core.paint(of: shape)
         let morph = try XCTUnwrap(ShellMorphRecipe(widget.text.string(paint.morph)))
         let edges = try XCTUnwrap(morph.edges)
-        XCTAssertEqual(edges.lead.response, 0.142, accuracy: 0.0001)
+        XCTAssertEqual(edges.lead.response, 0.142)
         XCTAssertEqual(edges.lead.bounce, 0)
-        XCTAssertEqual(edges.trail.response, 0.378, accuracy: 0.0001)
+        XCTAssertEqual(edges.trail.response, 0.378)
         XCTAssertEqual(edges.trail.bounce, 0)
-        XCTAssertEqual(edges.thin, 0.18, accuracy: 0.0001)
-        XCTAssertEqual(edges.unit, 29.75 * 1.35, accuracy: 0.001)
+        XCTAssertEqual(edges.thin, 0.18)
+        XCTAssertEqual(edges.unit, 29.75 * 1.35)
         clock.time += 0.01
         VitreusFixture.show(widget, bar: markData(active: "2"))
         let scene = widget.surface.scene
@@ -172,19 +270,18 @@ extension ShellVitreusBarTests {
         }
     }
 
-    func testWorkspaceMarksAndPlusDispatchExistingCommandsAndEmptyActiveHidesPlus() throws {
-        for (key, command) in [
-            ("workspace-hit-2", "switch-workspace 2"), ("workspace-new", "switch-workspace 3"),
-            ("workspace-overview", "toggle-overview")
-        ] {
+    func testBusyAndEmptyWorkspacesAreClickableWithNoOverviewOrPlus() throws {
+        for (key, command) in [("workspace-hit-2", "switch-workspace 2"), ("workspace-hit-3", "switch-workspace 3")] {
             let widget = try markWidget(markData())
             try VitreusFixture.click(widget, key: key)
             XCTAssertEqual(widget.clicks.last?.action, command)
+            XCTAssertFalse(widget.tree().contains { widget.text.string($0.content.text) == "toggle-overview" })
+            for removed in ["workspace-overview", "workspace-overview-icon", "workspace-new", "workspace-plus"] {
+                XCTAssertFalse(Self.has(widget, removed), removed)
+            }
         }
         let empty = try markWidget(markData(emptyActive: true))
         XCTAssertTrue(Self.has(empty, "workspace-hit-1"))
-        XCTAssertFalse(Self.has(empty, "workspace-new"))
-        XCTAssertFalse(Self.has(empty, "workspace-plus"))
     }
 
     func testWorkspaceMarksUseTheSuppliedDisplayAndNilStyleShowsNoMarks() throws {
@@ -199,7 +296,6 @@ extension ShellVitreusBarTests {
         var disabled = markData()
         disabled.barEnabled = false
         let absent = try markWidget(disabled)
-        XCTAssertFalse(Self.has(absent, "workspace-overview"))
         XCTAssertFalse(Self.has(absent, "workspace-pill"))
         XCTAssertFalse(Self.has(absent, "workspace-hit-2"))
     }
@@ -212,7 +308,7 @@ extension ShellVitreusBarTests {
         try markHover(widget, "workspace-hit-2", .began)
         VitreusFixture.show(widget, bar: data)
         let pending = try XCTUnwrap(VitreusFixture.drain(widget).first { $0.kind == OMNI_SERVICE_TIMER })
-        XCTAssertEqual(pending.seconds, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(pending.seconds, 0.2)
         let before = widget.tree().filter { $0.kind == .path }.map { widget.text.string($0.content.text) }
         VitreusFixture.complete(widget, pending)
         VitreusFixture.show(widget, bar: data)
@@ -277,9 +373,8 @@ extension ShellVitreusBarTests {
             XCTAssertTrue(Self.has(widget, "workspace-special"), name)
             XCTAssertFalse(Self.has(widget, "workspace-hit-1"), name)
             XCTAssertFalse(Self.has(widget, "workspace-pill"), name)
-            XCTAssertFalse(Self.has(widget, "workspace-new"), name)
             let pending = try XCTUnwrap(VitreusFixture.drain(widget).first { $0.kind == OMNI_SERVICE_TIMER })
-            XCTAssertEqual(pending.seconds, 0.2, accuracy: 0.0001)
+            XCTAssertEqual(pending.seconds, 0.2)
             let frame = try VitreusFixture.frame(widget, key: "workspace-special")
             XCTAssertEqual(widget.surface.command(at: CGPoint(x: frame.midX, y: frame.midY)), "scratchpad toggle 7")
             data.scratchpads[0] = .init(id: 7, name: name, focused: false, revealed: true, visible: false, windows: [])
@@ -303,9 +398,9 @@ extension ShellVitreusBarTests {
             }
         }
         let target = try VitreusFixture.frame(widget, key: "workspace-hit-2")
-        XCTAssertEqual(frame.midX, target.midX, accuracy: 0.001)
-        XCTAssertEqual(frame.width, 29 * 1.35, accuracy: 0.001)
-        XCTAssertEqual(frame.height, 15 * 1.35, accuracy: 0.001)
+        XCTAssertEqual(frame.midX, target.midX, accuracy: .floatRounding(operations: 8, at: target.maxX))
+        XCTAssertEqual(frame.width, floatStored(29 * 1.35))
+        XCTAssertEqual(frame.height, 15 * 1.35)
     }
 }
 
@@ -336,7 +431,7 @@ extension ShellVitreusBarTests {
             try markHover(widget, "workspace-hit-2", .began)
             VitreusFixture.show(widget, bar: data)
             let square = try VitreusFixture.frame(widget, key: "workspace-square-2")
-            XCTAssertEqual(square.width, 12.5 * 1.35 * size * 1.35, accuracy: 0.001)
+            XCTAssertEqual(square.width, floatStored(12.5 * 1.35 * size * 1.35))
             try markSnapshot(widget, name: "vitreus-marks-hover-\(size)")
             try markHover(widget, "workspace-hit-2", .ended)
             VitreusFixture.show(widget, bar: data)
@@ -434,7 +529,8 @@ extension ShellVitreusBarTests {
         let scene = widget.surface.scene
         return try ShellLayerScene.engineQueue.sync {
             let body = try XCTUnwrap(scene.glassBodies[slot])
-            guard body.nativeAvailable else { throw XCTSkip(body.failure ?? "Native glass is unavailable") }
+            guard body.nativeAvailable
+            else { throw MissingTestPrerequisite(body.failure ?? "Native glass is unavailable") }
             let owner = try XCTUnwrap(scene.layers[slot])
             let geometry = try XCTUnwrap(scene.glassShapes[sampleSlot])
             let band = try XCTUnwrap(body.canvasLayers.first { $0.compositingFilter != nil })
@@ -485,8 +581,7 @@ extension ShellVitreusBarTests {
         let scale = 2
         for (key, shape) in [
             ("workspace-mark-2", "workspace-square-2"),
-            ("workspace-pill", "workspace-pill-shape"),
-            ("workspace-plus", "workspace-plus-h")
+            ("workspace-pill", "workspace-pill-shape")
         ] {
             profiles.append(try markRimProfile(widget, key: key, shape: shape, scale: scale))
         }

@@ -87,21 +87,23 @@ final class ShellImageTests: XCTestCase {
         library.onLoad = { loads += 1 }
         let frames = try XCTUnwrap(library.image("cat.gif", folders: [folder]))
         XCTAssertEqual(frames.frames.count, 3)
-        XCTAssertEqual(frames.ends[0], 0.1, accuracy: 0.001)
-        XCTAssertEqual(frames.ends[1], 0.3, accuracy: 0.001)
-        XCTAssertEqual(frames.ends[2], 0.4, accuracy: 0.001)
+        XCTAssertEqual(frames.ends[0], 0.1)
+        XCTAssertEqual(frames.ends[1], 0.1 + 0.2)
+        XCTAssertEqual(frames.ends[2], 0.4)
         XCTAssertTrue(frames.animated)
         XCTAssertTrue(frames.frame(at: 0.15) === frames.frames[1])
         XCTAssertTrue(frames.frame(at: 0.45) === frames.frames[0])
         let animation = frames.animation(ShellPlayback(speed: 2, paused: false), phase: 0.5)
         XCTAssertEqual(animation.values?.count, 3)
-        for (time, expected) in zip(animation.keyTimes?.map(\.doubleValue) ?? [], [0, 0.25, 0.75, 1.0]) {
-            XCTAssertEqual(time, expected, accuracy: 0.001)
+        let duration = 0.1 + 0.2 + 0.1
+        let keyTimes = [0, 0.1, 0.1 + 0.2, duration].map { $0 / duration }
+        for (time, expected) in zip(animation.keyTimes?.map(\.doubleValue) ?? [], keyTimes) {
+            XCTAssertEqual(time, expected)
         }
         XCTAssertEqual(animation.keyTimes?.count, 4)
         XCTAssertEqual(animation.calculationMode, .discrete)
         XCTAssertEqual(animation.speed, 2)
-        XCTAssertEqual(animation.timeOffset, 0.1, accuracy: 0.001)
+        XCTAssertEqual(animation.timeOffset, 0.5.truncatingRemainder(dividingBy: duration))
 
         XCTAssertTrue(library.image("cat.gif", folders: [folder]) === frames)
         XCTAssertNil(library.image("cat.txt", folders: [folder]))
@@ -122,7 +124,7 @@ final class ShellImageTests: XCTestCase {
         let frames = try XCTUnwrap(library.image("cat.gif", folders: [folder]))
         let playing = ShellPlayback(speed: 2, paused: false)
         let running = ShellPlaybackState(frames: frames, phase: 0.5, start: 10, playback: playing)
-        XCTAssertEqual(running.phase(at: 11), 2.5, accuracy: 0.001)
+        XCTAssertEqual(running.phase(at: 11), 2.5)
         let held = ShellPlaybackState(
             frames: frames,
             phase: 0.5,
@@ -134,13 +136,14 @@ final class ShellImageTests: XCTestCase {
         let container = CALayer()
         let scene = ShellLayerScene(container: container, scale: 1)
         scene.submit([.insert(slot: 0, parent: -1, kind: .bitmap, after: -1)], animated: false)
+        let batch: CFTimeInterval = 1000
         let state = try ShellLayerScene.engineQueue.sync {
             CATransaction.begin()
             defer { CATransaction.commit() }
             let layer = try XCTUnwrap(scene.layers[0])
             scene.imageFrames[0] = frames
             scene.playbackSettings[0] = playing
-            scene.submitTime = 1000
+            scene.submitTime = batch
             scene.updatePlayback(0, contentsReplaced: true)
             scene.submitTime = nil
             let running = layer.animation(forKey: ShellLayerScene.framesKey) as? CAKeyframeAnimation
@@ -157,7 +160,7 @@ final class ShellImageTests: XCTestCase {
             return (running?.speed, paused, stopped, single, running?.beginTime)
         }
         XCTAssertEqual(state.0, 2)
-        XCTAssertEqual(state.4, 1000)
+        XCTAssertEqual(state.4, batch)
         XCTAssertTrue(state.1.0)
         XCTAssertTrue(state.1.1)
         XCTAssertTrue(state.2)

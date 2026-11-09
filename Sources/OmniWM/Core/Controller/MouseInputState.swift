@@ -46,12 +46,28 @@ struct MouseInputState {
     struct NativeTitleBarDrag {
         let token: WindowToken
         var phase: NativeTitleBarDragPhase = .armed
+        var targetWasRejected = false
         var receivedFrameChange = false
         var pendingExcludedCorrection = false
         var issuedUnreadableCorrection = false
         var terminalFailureRetryRequestId: AXFrameRequestId?
         var adoptionStartFrame: CGRect?
         var dwindleResizeWorkspaceId: WorkspaceDescriptor.ID?
+    }
+
+    struct NativeResizeStart {
+        let token: WindowToken
+        let frame: CGRect
+        let location: CGPoint
+        var wasDragged = false
+        var hasDeferredFrameChange = false
+    }
+
+    struct NativeResizeCorrection {
+        let token: WindowToken
+        var issuedUnreadableCorrection = false
+        var needsFrameWriteRecheck = false
+        var issuedTerminalFailureCorrection = false
     }
 
     struct NativeCrossDisplayMove {
@@ -96,6 +112,8 @@ struct MouseInputState {
     var nativeTitleBarDragFallbackToken: WindowToken?
     var nativeTitleBarDragFallbackReleased = false
     var nativeTitleBarDrag: NativeTitleBarDrag?
+    var nativeResizeStart: NativeResizeStart?
+    var nativeResizeCorrectionsByWindowId: [Int: NativeResizeCorrection] = [:]
     var nativeCrossDisplayMove: NativeCrossDisplayMove?
 
     var lastFocusFollowsMouseTime: Date = .distantPast

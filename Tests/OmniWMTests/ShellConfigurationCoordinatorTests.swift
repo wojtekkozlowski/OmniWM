@@ -12,29 +12,6 @@ import XCTest
 
 @MainActor
 final class ShellConfigurationCoordinatorTests: XCTestCase {
-    func testObservingBundledShellKeepsFileDescriptorsAvailable() async throws {
-        let shell = try fixture()
-        defer { try? FileManager.default.removeItem(at: shell) }
-        let coordinator = ShellConfigurationCoordinator(shellDirectory: shell)
-        try await coordinator.refresh()
-        let inputs = try ShellConfigurationInputs(directory: shell, config: coordinator.config)
-        XCTAssertGreaterThan(inputs.paths.count, 256)
-        let before = openDescriptorCount()
-
-        coordinator.startObserving()
-        defer { coordinator.stopObserving() }
-
-        XCTAssertLessThanOrEqual(openDescriptorCount() - before, 16)
-        XCTAssertFalse(try Data(contentsOf: shell.appendingPathComponent("shell.toml")).isEmpty)
-        try await coordinator.set(45, key: "height")
-        XCTAssertEqual(try load(shell).barOverride?.settings.height, 45)
-        XCTAssertNil(coordinator.metadataError)
-    }
-
-    private func openDescriptorCount() -> Int {
-        (0 ..< min(getdtablesize(), 4096)).filter { fcntl($0, F_GETFD) >= 0 }.count
-    }
-
     func testNewNestedSourcesAndAtomicReplacementsRefreshWithoutLiveShellHost() async throws {
         let shell = try fixture()
         defer { try? FileManager.default.removeItem(at: shell) }
@@ -60,7 +37,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             default:
                 try FileManager.default.removeItem(at: file.deletingLastPathComponent())
             }
-            await fulfillment(of: [changed], timeout: 5)
+            await fulfillment(of: [changed], timeout: failureBound)
             await coordinator.flush()
             XCTAssertNil(coordinator.metadataError)
         }
@@ -100,35 +77,11 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             let changed = expectation(description: "External symlink target edit, atomic=\(atomic)")
             withObservationTracking { _ = coordinator.revision } onChange: { changed.fulfill() }
             try Data("after-\(atomic)".utf8).write(to: target, options: atomic ? .atomic : [])
-            await fulfillment(of: [changed], timeout: 5)
+            await fulfillment(of: [changed], timeout: failureBound)
             await coordinator.flush()
             XCTAssertNil(coordinator.metadataError)
             XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), target.path)
         }
-    }
-
-    func testDirectoryObservationRefreshesAndRetriesWhenStreamCreationFails() async throws {
-        let shell = try fixture()
-        defer { try? FileManager.default.removeItem(at: shell) }
-        var attempts = 0
-        var changes = 0
-        let refreshed = expectation(description: "Periodic refresh after stream creation failure")
-        let observation = ShellDirectoryObservation(createStream: { _, _ in
-            attempts += 1
-            return nil
-        }) {
-            changes += 1
-            if changes == 1 { refreshed.fulfill() }
-        }
-        let before = openDescriptorCount()
-        observation.sync(paths: [shell], recursivePaths: [shell])
-        await fulfillment(of: [refreshed], timeout: 5)
-        XCTAssertGreaterThanOrEqual(attempts, 2)
-        XCTAssertLessThanOrEqual(openDescriptorCount() - before, 16)
-        observation.cancel()
-        let stopped = changes
-        try await Task.sleep(for: .milliseconds(1200))
-        XCTAssertEqual(changes, stopped)
     }
 
     func testDirectoryObservationRecoversAfterStreamStartFailure() async throws {
@@ -146,62 +99,12 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
         }
         defer { observation.cancel() }
         observation.sync(paths: [file], recursivePaths: [file])
-        await fulfillment(of: [try XCTUnwrap(changed)], timeout: 5)
+        await fulfillment(of: [try XCTUnwrap(changed)], timeout: failureBound)
         XCTAssertGreaterThanOrEqual(attempts, 2)
 
         changed = expectation(description: "Native file event after stream recovery")
         try Data("profile = 'default'\n".utf8).write(to: file, options: .atomic)
-        await fulfillment(of: [try XCTUnwrap(changed)], timeout: 5)
-    }
-
-    func testDirectoryObservationFallsBackBeforeExceedingRootBudget() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let directories = try (0 ..< 32).map { index in
-            let directory = root.appendingPathComponent(String(index))
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            return directory
-        }
-        var attempts = 0
-        var refreshed = false
-        let fallback = expectation(description: "Periodic refresh with too many independent roots")
-        let observation = ShellDirectoryObservation(createStream: { _, _ in
-            attempts += 1
-            return nil
-        }) {
-            if !refreshed { fallback.fulfill()
-                refreshed = true
-            }
-        }
-        defer { observation.cancel() }
-        let before = openDescriptorCount()
-        observation.sync(paths: directories, recursivePaths: directories)
-        await fulfillment(of: [fallback], timeout: 5)
-        XCTAssertEqual(attempts, 0)
-        XCTAssertLessThanOrEqual(openDescriptorCount() - before, 16)
-    }
-
-    func testDirectoryObservationReplacesAndCancelsRootsWithoutLeakingDescriptors() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let first = root.appendingPathComponent("first")
-        let second = root.appendingPathComponent("second")
-        for directory in [first, second] {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        let changed = expectation(description: "Events after cancellation")
-        changed.isInverted = true
-        let observation = ShellDirectoryObservation { changed.fulfill() }
-        let before = openDescriptorCount()
-        for index in 0 ..< 32 {
-            let directory = index.isMultiple(of: 2) ? first : second
-            observation.sync(paths: [directory], recursivePaths: [directory])
-        }
-        XCTAssertLessThanOrEqual(openDescriptorCount() - before, 16)
-        observation.cancel()
-        try Data("after cancel".utf8).write(to: second.appendingPathComponent("new.luau"))
-        await fulfillment(of: [changed], timeout: 0.5)
-        XCTAssertLessThanOrEqual(openDescriptorCount() - before, 16)
+        await fulfillment(of: [try XCTUnwrap(changed)], timeout: failureBound)
     }
 
     func testNativeIslandEditsPersistWithoutEnablingAnyShellSurface() async throws {
@@ -310,7 +213,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
         }, reloadReady: {})
         let initialCount = coordinator.config.island?.components.count
         let island = Task { try await coordinator.island(.add(widget: "world-clock", options: [:])) }
-        await fulfillment(of: [entered], timeout: 5)
+        await fulfillment(of: [entered], timeout: failureBound)
         XCTAssertTrue(coordinator.isSaving)
         XCTAssertEqual(coordinator.config.island?.components.count, initialCount)
         let switched = Task { try await coordinator.selectProfile("default") }
@@ -373,7 +276,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
                     return false
                 }
             }
-            await fulfillment(of: [entered], timeout: 5)
+            await fulfillment(of: [entered], timeout: failureBound)
             _ = try ShellProfiles.setValue(
                 48,
                 at: ShellProfiles.key("workspaceBar", of: "lake") + ["height"],
@@ -393,7 +296,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             XCTAssertEqual(coordinator.config.barOverride?.settings.height, 48)
             XCTAssertFalse(coordinator.isSaving)
             XCTAssertEqual(publications, 1)
-            await fulfillment(of: [observed], timeout: 5)
+            await fulfillment(of: [observed], timeout: failureBound)
         }
     }
 
@@ -509,7 +412,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             release.wait()
         }, reloadReady: {})
         let edit = Task { try await coordinator.island(.rootSetting(key: "width", value: .number(540))) }
-        await fulfillment(of: [written], timeout: 5)
+        await fulfillment(of: [written], timeout: failureBound)
         coordinator.adopt(try load(shell))
         XCTAssertEqual(publications, 0)
         release.signal()
@@ -538,7 +441,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             let changed = expectation(description: "Source content revision published for " + path)
             withObservationTracking { _ = coordinator.revision } onChange: { changed.fulfill() }
             try Data("after-content".utf8).write(to: file)
-            await fulfillment(of: [changed], timeout: 5)
+            await fulfillment(of: [changed], timeout: failureBound)
             await coordinator.flush()
             XCTAssertEqual(coordinator.revision, revision + 1)
             XCTAssertNil(coordinator.metadataError)
@@ -632,9 +535,8 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             failed.assertForOverFulfill = false
             withObservationTracking { _ = coordinator.metadataError } onChange: { failed.fulfill() }
             try replaceDirectoryLink(link, destination: second.path)
-            await fulfillment(of: [failed], timeout: 3)
+            await fulfillment(of: [failed], timeout: failureBound)
             await coordinator.flush()
-            try await Task.sleep(for: .milliseconds(600))
             XCTAssertNotNil(coordinator.metadataError)
             XCTAssertEqual(coordinator.config.barOverride?.settings.height, 41)
 
@@ -675,9 +577,8 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
         failed.assertForOverFulfill = false
         withObservationTracking { _ = coordinator.metadataError } onChange: { failed.fulfill() }
         _ = try ShellProfiles.select("alternate", in: shell)
-        await fulfillment(of: [failed], timeout: 3)
+        await fulfillment(of: [failed], timeout: failureBound)
         await coordinator.flush()
-        try await Task.sleep(for: .milliseconds(600))
         XCTAssertNotNil(coordinator.metadataError)
         XCTAssertEqual(coordinator.config.profile, "lake")
         try await expectObservedBarHeight(47, from: coordinator) {
@@ -717,7 +618,6 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: shell, withDestinationURL: first)
         try await coordinator.refresh()
-        try await Task.sleep(for: .milliseconds(600))
         await coordinator.flush()
         XCTAssertEqual(coordinator.revision, revision)
         try await expectObservedBarHeight(47, from: coordinator) {
@@ -741,7 +641,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
         withObservationTracking { _ = coordinator.revision } onChange: { changed.fulfill() }
         try Data("[options.date]\ntype = 'number'\ndefault = 5\n".utf8)
             .write(to: clock.folder.appendingPathComponent("settings.toml"))
-        await fulfillment(of: [changed], timeout: 5)
+        await fulfillment(of: [changed], timeout: failureBound)
         await coordinator.flush()
         XCTAssertEqual(coordinator.widgetSchemas["clock"]?.options["date"]?.kind, .number)
         let published = expectation(description: "External configuration applied")
@@ -750,7 +650,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             published.fulfill()
         }
         _ = try ShellProfiles.setValue(47, at: ShellProfiles.key("workspaceBar", of: "lake") + ["height"], in: shell)
-        await fulfillment(of: [published], timeout: 5)
+        await fulfillment(of: [published], timeout: failureBound)
         await coordinator.flush()
         XCTAssertEqual(coordinator.config.barOverride?.settings.height, 47)
     }
@@ -992,7 +892,7 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
             if config.barOverride?.settings.height == height { published.fulfill() }
         }
         try edit()
-        await fulfillment(of: [published], timeout: 3)
+        await fulfillment(of: [published], timeout: failureBound)
         await coordinator.flush()
         XCTAssertEqual(coordinator.config.barOverride?.settings.height, height)
         XCTAssertNil(coordinator.metadataError)
@@ -1006,14 +906,14 @@ final class ShellConfigurationCoordinatorTests: XCTestCase {
         }
     }
 
-    private func fixture() throws -> URL {
+    func fixture() throws -> URL {
         let shell = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         _ = try ShellStyleFixture.prepare(into: shell)
         _ = try ShellProfiles.select("lake", in: shell)
         return shell
     }
 
-    private func load(_ shell: URL) throws -> ShellConfig {
+    func load(_ shell: URL) throws -> ShellConfig {
         var problems: [String] = []
         return try XCTUnwrap(ShellConfig.load(shellDirectory: shell, problems: &problems), "\(problems)")
     }

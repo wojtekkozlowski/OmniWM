@@ -38,6 +38,7 @@ public struct IPCSizeChange: Codable, Equatable, Sendable {
 
 public enum IPCCommandArgumentValue: Equatable, Sendable {
     case direction(IPCDirection)
+    case appID(String)
     case integer(Int)
     case layout(IPCWorkspaceLayout)
     case paletteMode(IPCCommandPaletteMode)
@@ -73,6 +74,8 @@ public enum IPCCommandRequest: Equatable, Sendable {
     case windowState(IPCWindowStateCommand)
     case scratchpad(IPCScratchpadCommand)
     case openMenuAnywhere
+    case shellAppOpen(appID: String)
+    case shellAppNewWindow(appID: String)
 
     public var name: IPCCommandName {
         switch self {
@@ -118,6 +121,10 @@ public enum IPCCommandRequest: Equatable, Sendable {
             .scratchpad(command.name)
         case .openMenuAnywhere:
             .openMenuAnywhere
+        case .shellAppOpen:
+            .shellAppOpen
+        case .shellAppNewWindow:
+            .shellAppNewWindow
         }
     }
 }

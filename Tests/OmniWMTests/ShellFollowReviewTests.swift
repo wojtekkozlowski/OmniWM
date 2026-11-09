@@ -48,7 +48,7 @@ final class ShellFollowReviewTests: XCTestCase {
         fixture.surface.drag(to: CGPoint(x: 125, y: 105), screen: .zero, timestamp: 0.01)
         ShellLayerScene.engineQueue.sync {}
         let current = try XCTUnwrap(fixture.surface.manipulation)
-        XCTAssertEqual(current.preview.width / current.start.width, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(current.preview.width / current.start.width, 0.5)
     }
 
     private func composed(_ fixture: Fixture, shape: ElementHandle, target: ElementHandle) -> CGRect {
@@ -74,10 +74,10 @@ final class ShellFollowReviewTests: XCTestCase {
     ) throws {
         let actual = try pixels.drawn(stage, at: time, around: CGRect(x: 104, y: 89, width: 2, height: 2))
         print("FOLLOW-REVIEW", message, "drawn", actual, "expected", expected)
-        XCTAssertEqual(actual.minX, expected.minX, accuracy: 1, message, line: line)
-        XCTAssertEqual(actual.minY, expected.minY, accuracy: 1, message, line: line)
-        XCTAssertEqual(actual.maxX, expected.maxX, accuracy: 1, message, line: line)
-        XCTAssertEqual(actual.maxY, expected.maxY, accuracy: 1, message, line: line)
+        XCTAssertEqual(actual.minX, expected.minX, accuracy: ShellOffscreenRenderer.pixel / 2, message, line: line)
+        XCTAssertEqual(actual.minY, expected.minY, accuracy: ShellOffscreenRenderer.pixel / 2, message, line: line)
+        XCTAssertEqual(actual.maxX, expected.maxX, accuracy: ShellOffscreenRenderer.pixel / 2, message, line: line)
+        XCTAssertEqual(actual.maxY, expected.maxY, accuracy: ShellOffscreenRenderer.pixel / 2, message, line: line)
     }
 
     func testFollowReviewBodyOnlyMoveRecomposesTheRetainedFollowerAndIdentityClearsIt() throws {
@@ -95,7 +95,7 @@ final class ShellFollowReviewTests: XCTestCase {
         XCTAssertEqual(try helper.shape(fixture, "follower"), shape)
         XCTAssertEqual(fixture.surface.layout.core.layoutFrame(of: shape), local)
         let expected = composed(fixture, shape: shape, target: target)
-        XCTAssertEqual(expected.minX, 85, accuracy: 1e-9)
+        XCTAssertEqual(expected.minX, 85)
         try assertDrawn(stage, at: time, equals: expected, "body-only move")
         fixture.surface.cancelInput()
         ShellLayerScene.engineQueue.sync {}

@@ -300,6 +300,7 @@ export type NotificationAttachment = {
 export type NotificationItem = {
     id: string,
     bundle: string,
+    actionsSupported: boolean,
     title: string,
     subtitle: string,
     body: string,
@@ -317,6 +318,8 @@ export type NotificationItem = {
 export type Notifications = {
     state: "loading" | "ready" | "empty" | "accessDenied" | "unavailable" | "queryError" | "malformed" | "incomplete",
     complete: boolean,
+    membershipComplete: boolean,
+    metadataComplete: boolean,
     items: { NotificationItem },
     apps: { {
         bundle: string,
@@ -972,6 +975,9 @@ export type ServiceHandle = {
     cancel: (self: ServiceHandle) -> (),
 }
 
+export type WindowResult = { ok: boolean, error: string? }
+export type WindowCallback = (result: WindowResult) -> ()
+
 export type HTTPRequest = {
     url: string,
     method: string?,
@@ -1008,6 +1014,10 @@ declare json: {
 }
 
 declare omniwm: {
+    windows: {
+        open: (id: string, callback: WindowCallback?) -> (ServiceHandle?, string?),
+        close: (id: string, callback: WindowCallback?) -> (ServiceHandle?, string?),
+    },
     resources: {
         persist: (resource: Resource, callback: ((result: { ok: boolean, token: string?, error: string? }) -> ())?) -> (string?, string?),
         restore: (token: string) -> (Resource?, string?),

@@ -60,8 +60,7 @@ extension CommandPaletteController {
               let markAction = CommandPalettePresentation.markAction(
                   forKeyCode: event.keyCode,
                   relevantModifiers: relevantModifiers
-              ),
-              markShortcut(for: markAction) != nil
+              )
         else { return false }
         guard isExpanded else {
             expandResults()

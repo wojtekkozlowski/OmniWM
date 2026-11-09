@@ -140,6 +140,18 @@ final class ShellVitreusWindowShelfTests: XCTestCase {
 
 @MainActor
 extension ShellVitreusWindowShelfTests {
+    static let calendarAndPlayerTargetKeys = Set([
+        "drawer-content-calendar", "drawer-content-player", "drawer-content-calendar-month",
+        "drawer-content-calendar-events", "drawer-content-player-windows", "media-card", "desk"
+    ].map { VitreusFixture.key($0) })
+
+    static let shelfAndWindowTargetKeys = calendarAndPlayerTargetKeys.union(([
+        "drawer-content-controls", "drawer-content-controls-toggles", "drawer-content-controls-sliders",
+        "addon-drawer", "dock-pill", "addon-pill"
+    ] + ShellVitreusDockTests.components.filter {
+        $0.enabled && ($0.widget == "desk-pad" || $0.widget == "desk-focus")
+    }.map { "drawer-content-page-" + $0.id }).map { VitreusFixture.key($0) })
+
     func testShelfUsesTheEngineDrawerStateAndOnlyShowsItsHintWhenEmpty() throws {
         let fixture = try fixture()
         XCTAssertFalse(has(fixture, "window-shelf"))
@@ -253,14 +265,18 @@ extension ShellVitreusWindowShelfTests {
         XCTAssertEqual(try VitreusFixture.element(fixture.widget, key: "media-card"), album)
         let preview = try XCTUnwrap(fixture.widget.surface.manipulation?.preview)
         let presented = CGRect(fixture.widget.surface.presentedFrame(of: album))
-        XCTAssertEqual(presented.midX, preview.midX, accuracy: 0.01)
-        XCTAssertEqual(presented.minY, preview.minY + 12 * 1.5525, accuracy: 0.01)
+        XCTAssertEqual(
+            presented.midX,
+            preview.midX,
+            accuracy: .floatRounding(operations: 9, at: fixture.monitor.frame.width)
+        )
+        XCTAssertEqual(presented.minY, floatStored(preview.minY + 12 * 1.5525))
         drop(fixture, at: moved)
         let player = try frame(fixture, "drawer-content-player")
         let card = try frame(fixture, "media-card")
         XCTAssertLessThan(try frame(fixture, "window-grip-player").maxY, card.minY)
-        XCTAssertEqual(card.midX, player.midX, accuracy: 0.01)
-        XCTAssertEqual(card.minY, player.minY + 12 * 1.5525, accuracy: 0.01)
+        XCTAssertEqual(card.midX, player.midX, accuracy: .floatRounding(operations: 4, at: player.width))
+        XCTAssertEqual(card.minY, floatStored(player.minY + 12 * 1.5525))
         let handle = try VitreusFixture.element(fixture.widget, key: "media-card")
         let parent = fixture.widget.surface.layout.core.parent(of: handle)
         let start = CGPoint(x: card.minX + 90, y: card.minY + 100)
@@ -291,7 +307,11 @@ extension ShellVitreusWindowShelfTests {
             trigger(fixture, "drawer-" + id)
             let home = try frame(fixture, "drawer-content-" + id)
             try move(fixture, id: id, to: CGPoint(x: 1920 - home.width - 20, y: 300))
-            XCTAssertEqual(try frame(fixture, "drawer-content-" + id).maxX, 1920, accuracy: 0.01)
+            XCTAssertEqual(
+                try frame(fixture, "drawer-content-" + id).maxX,
+                1920,
+                accuracy: .floatRounding(operations: 2, at: 1920)
+            )
             let bulge = try drawers.morph(fixture, id + "-window-bulge")
             XCTAssertEqual(bulge.source?.target, VitreusFixture.key("drawer-content-" + id))
             trigger(fixture, "drawer-" + id)
@@ -325,7 +345,11 @@ extension ShellVitreusWindowShelfTests {
         shelfOpen = false
         show(fixture)
         XCTAssertTrue(has(fixture, "drawer-content-calendar"))
-        XCTAssertEqual(try frame(fixture, "drawer-content-calendar").maxY, 800, accuracy: 0.001)
+        XCTAssertEqual(
+            try frame(fixture, "drawer-content-calendar").maxY,
+            800,
+            accuracy: .floatRounding(operations: 2, at: 800)
+        )
         XCTAssertFalse(has(fixture, "drawer-content-controls"))
         XCTAssertFalse(has(fixture, "drawer-content-player"))
     }
@@ -333,8 +357,21 @@ extension ShellVitreusWindowShelfTests {
 
 @MainActor
 extension ShellVitreusWindowShelfTests {
-    func testAllBuiltInTargetsAndThreeLooseWindowsFitBudgetsWithShelfOpen() throws {
-        let widget = try docks.island(["pins": .strings([ShellVitreusDockTests.safari]), "addons": .strings(["notes"])])
+    func testOpenShelfAndLooseWindowsRemainVisible() throws {
+        try checkOpenShelfAndLooseWindows(renderBudget: ShellRenderTestBudget.unlimited)
+    }
+
+    #if OMNIWM_LIVE_CHECKS
+        func testRenderSpeedOpenShelfAndLooseWindowsStayWithinProductionBudget() throws {
+            try checkOpenShelfAndLooseWindows(renderBudget: ShellWidgetPackage.renderBudget)
+        }
+    #endif
+
+    private func checkOpenShelfAndLooseWindows(renderBudget: UInt64) throws {
+        let widget = try docks.island(
+            ["pins": .strings([ShellVitreusDockTests.safari]), "addons": .strings(["notes"])],
+            renderBudget: ShellRenderTestBudget.unlimited
+        )
         let fixture = Fixture(
             widget: widget,
             monitor: VitreusFixture.monitor(),
@@ -348,13 +385,17 @@ extension ShellVitreusWindowShelfTests {
         try openThree(fixture)
         shelfOpen = true
         show(fixture)
-        XCTAssertEqual(widget.surface.manipulationTargets.count, 15)
+        XCTAssertEqual(widget.surface.manipulationTargets.count, Self.shelfAndWindowTargetKeys.count)
         let layout = widget.surface.layout
+        XCTAssertEqual(
+            Set(widget.surface.manipulationTargets.keys.map { layout.core.key(of: $0) }),
+            Self.shelfAndWindowTargetKeys
+        )
         let elements = layout.core.elements { _ in true }
         let counts = elements.filter { layout.core.kind(of: $0) == .glass }.map { body in
             elements.count { layout.core.parent(of: $0) == body }
         }
-        XCTAssertTrue(counts.allSatisfy { $0 <= 64 })
+        XCTAssertTrue(counts.allSatisfy { $0 <= Int(OMNI_GLASS_SHAPE_LIMIT) })
         XCTAssertFalse(widget.surface.islandRegions().contains { $0.contains(CGPoint(x: 10, y: 900)) })
         var stats = omni_render_stats()
         var error = [CChar](repeating: 0, count: 256)
@@ -362,7 +403,7 @@ extension ShellVitreusWindowShelfTests {
             omni_instance_render(
                 widget.instance,
                 OMNI_VIEW_BAR,
-                ShellWidgetPackage.renderBudget,
+                renderBudget,
                 &stats,
                 &error,
                 error.count

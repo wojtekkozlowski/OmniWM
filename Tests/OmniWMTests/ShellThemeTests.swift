@@ -60,11 +60,11 @@ final class ShellThemeTests: XCTestCase {
 
         palette.refresh(theme: theme, appearance: try XCTUnwrap(NSAppearance(named: .darkAqua)))
         let dark = try XCTUnwrap(palette.color(accent))
-        XCTAssertEqual(dark.components?[0] ?? 0, 1, accuracy: 0.001)
-        XCTAssertEqual(dark.alpha, 128.0 / 255, accuracy: 0.001)
+        XCTAssertEqual(dark.components?[0] ?? 0, 1)
+        XCTAssertEqual(dark.alpha, 128.0 / 255)
 
         palette.refresh(theme: theme, appearance: try XCTUnwrap(NSAppearance(named: .aqua)))
-        XCTAssertEqual(palette.color(accent)?.components?[2] ?? 0, 1, accuracy: 0.001)
+        XCTAssertEqual(palette.color(accent)?.components?[2] ?? 0, 1)
         XCTAssertNil(palette.color(.clear))
     }
 
@@ -107,7 +107,7 @@ final class ShellThemeTests: XCTestCase {
         XCTAssertEqual(font.pointSize, 15)
         XCTAssertTrue(font.fontName.contains("Rounded"), font.fontName)
         let width = { (text: String) in NSAttributedString(string: text, attributes: [.font: font]).size().width }
-        XCTAssertEqual(width("1111"), width("0000"), accuracy: 0.01)
+        XCTAssertEqual(width("1111"), width("0000"))
         XCTAssertFalse((ShellTextStyle.font(for: 2) as NSFont).fontName.contains("Rounded"))
     }
 
@@ -216,15 +216,14 @@ final class ShellThemeTests: XCTestCase {
             role: UInt16(ShellRole.tertiaryAccent.rawValue + 1) | (255 << 8)
         )))
         let kept = ShellRGBA(tertiary)
-        for (value, expected) in [(kept.red, 0x12), (kept.green, 0x34), (kept.blue, 0x56)] {
-            XCTAssertEqual(value, Double(expected) / 255, accuracy: 0.0001)
-        }
+        let declared = NSColor(srgbRed: 0x12 / 255, green: 0x34 / 255, blue: 0x56 / 255, alpha: 1)
+        XCTAssertEqual(kept, ShellRGBA(declared.cgColor))
         let derived = try XCTUnwrap(ShellThemeColor("secondaryAccent", theme: theme)).color(dark: true)
         let painted = try XCTUnwrap(palette.color(Color(
             packed: 0,
             role: UInt16(ShellRole.secondaryAccent.rawValue + 1) | (255 << 8)
         )))
-        XCTAssertEqual(ShellRGBA(derived.cgColor).red, ShellRGBA(painted).red, accuracy: 0.002)
+        XCTAssertEqual(ShellRGBA(derived.cgColor).red, ShellRGBA(painted).red)
     }
 
     func testRepositoryThemesLoadUnlessAUserThemeSharesTheirName() throws {

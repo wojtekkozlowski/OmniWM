@@ -3,6 +3,7 @@
 
 import AppKit
 import Carbon
+import Observation
 @testable import OmniWM
 import OmniWMIPC
 import OmniWMScriptHost
@@ -45,7 +46,7 @@ final class ShellWidgetOutboxTests: XCTestCase {
             outbox.publish(name: "widget", generation: 1, key: key, sequence: 1, output: $0)
         }
         outbox.fail(name: "widget", generation: 1, failure: ShellScriptFailure(kind: .runtime, message: "stale"))
-        await fulfillment(of: [delivered], timeout: 10)
+        await fulfillment(of: [delivered], timeout: failureBound)
         XCTAssertEqual(sink.batches.count, 1)
         XCTAssertEqual(sink.batches.first?["widget"]?.generation, 2)
         XCTAssertEqual(sink.batches.first?["widget"]?.stringCount, 1)
@@ -66,7 +67,7 @@ final class ShellWidgetOutboxTests: XCTestCase {
             failure: ShellScriptFailure(kind: .runtime, message: "render"),
             deps: ShellDataKey.vars.bit
         )
-        await fulfillment(of: [delivered], timeout: 10)
+        await fulfillment(of: [delivered], timeout: failureBound)
         XCTAssertEqual(sink.batches.first?["widget"]?.failure?.message, "handler")
         XCTAssertEqual(sink.batches.first?["widget"]?.failedDeps, ShellDataKey.vars.bit)
     }
@@ -85,14 +86,14 @@ final class ShellWidgetOutboxTests: XCTestCase {
             outbox.publish(name: "widget", generation: 1, key: key, sequence: 1, output: $0)
         }
         outbox.request(name: "widget", generation: 1, requests: [.init(bar: key.bar, text: "first")])
-        await fulfillment(of: [first], timeout: 10)
+        await fulfillment(of: [first], timeout: failureBound)
         for sequence in 2 ... 4 {
             wire(stringCount: 1, epoch: 2).withUnsafeBytes {
                 outbox.publish(name: "widget", generation: 1, key: key, sequence: sequence, output: $0)
             }
             outbox.request(name: "widget", generation: 1, requests: [.init(bar: key.bar, text: "later")])
         }
-        await fulfillment(of: [second], timeout: 10)
+        await fulfillment(of: [second], timeout: failureBound)
         XCTAssertEqual(sink.batches.count, 2)
         let retained = try XCTUnwrap(sink.batches[0]["widget"])
         let current = try XCTUnwrap(sink.batches[1]["widget"])
@@ -127,7 +128,7 @@ final class ShellWidgetOutboxTests: XCTestCase {
         wire(stringCount: 1, epoch: 2).withUnsafeBytes {
             outbox.publish(name: "widget", generation: 1, key: secondKey, sequence: 2, output: $0)
         }
-        await fulfillment(of: [delivered], timeout: 10)
+        await fulfillment(of: [delivered], timeout: failureBound)
         XCTAssertEqual(sink.batches.count, 1)
         let delivery = try XCTUnwrap(sink.batches.first?["widget"])
         XCTAssertEqual(delivery.epoch, 2)
@@ -199,7 +200,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testCleanupKeepsBarsRemovedAndNextApplyRestoresWidgets() async {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let manager = makeManager()
 
         manager.apply([barSurface()])
@@ -217,7 +218,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testTheHostWatchesTheFontsFolderOfEveryLayer() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface()])
@@ -231,7 +232,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testABarSlotOpensTheHiddenBarMenuWithoutAPopout() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let screen = try XCTUnwrap(NSScreen.screens.first)
         let manager = makeManager()
         defer { manager.cleanup() }
@@ -254,7 +255,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testBarsStartTheShellAndInstallTheDefaultProfile() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         try FileManager.default.removeItem(at: shell)
         try FileManager.default.createDirectory(at: shell, withIntermediateDirectories: true)
@@ -278,7 +279,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: shell.appendingPathComponent("widgets").path))
         let expected = ["apple-menu", "app-menu", "omniwm"]
-        await until {
+        await waitForBarModel(of: manager, on: monitor) {
             let ids = manager.barsByMonitor[monitor.id]?.model.snapshot.shellWidgets.map(\.id) ?? []
             return Set(ids).isSuperset(of: expected)
         }
@@ -289,7 +290,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testWakeCleanupKeepsTheShellHostAndItsWidgets() async {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface()])
@@ -305,7 +306,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testBarHiddenWhileEnabledKeepsItsWidgetInstance() async {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         controller.settings.workspaceBar.enabled = true
         let manager = makeManager()
         defer { manager.cleanup() }
@@ -323,7 +324,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testWidgetsReadTheBarSettingsFromStyle() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         let widget = shell.appendingPathComponent("widgets/test/init.luau")
         try Data("""
@@ -344,7 +345,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         let manager = makeManager()
         defer { manager.cleanup() }
         manager.apply([barSurface()])
-        await until {
+        await waitForBarModel(of: manager, on: monitor) {
             manager.barsByMonitor[monitor.id]?.model.snapshot.shellWidgets.first?.size.width == 130
         }
     }
@@ -362,7 +363,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testAutoHiddenBarKeepsItsShellWidgetsWhileHiddenAndOnReveal() async {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let manager = makeManager()
         defer { manager.cleanup() }
         var bar = barSurface()
@@ -380,9 +381,9 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testShellPopoutKeepsAnAutoHideBarRevealed() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let display = Monitor(
             id: .init(displayId: CGMainDisplayID()),
@@ -435,9 +436,9 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testTheShellHiddenBarDrawerJoinsAndFollowsTheBarPanel() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let display = Monitor(
             id: .init(displayId: CGMainDisplayID()),
@@ -480,8 +481,8 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertEqual(popout.widget, "drawer")
         XCTAssertEqual(popout.drawerPlacement, first)
         let cellWidth = { instance.model.snapshot.shellWidgets.first { $0.id == "drawer" }?.size.width }
-        await until { cellWidth() == 30 }
-        await until { instance.model.hiddenBarJoinEdge != nil }
+        await waitForBarModel(of: manager, on: display) { cellWidth() == 30 }
+        await waitForBarModel(of: manager, on: display) { instance.model.hiddenBarJoinEdge != nil }
         XCTAssertEqual(instance.model.hiddenBarJoinEdge, first.attachment.edge)
         XCTAssertTrue(popout.panel.isVisible)
 
@@ -520,7 +521,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
 
     func testMenuAcquisitionKeepsDrawerPlacementUntilCloseAndEndsWhenItsBarDisappears() async throws {
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let display = Monitor(
             id: .init(displayId: CGMainDisplayID()),
@@ -586,7 +587,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
                 },
                 onOpen: { _ in XCTFail("Closed acquisition must not publish") }
             )
-            await fulfillment(of: [started], timeout: 5)
+            await fulfillment(of: [started], timeout: failureBound)
             let screenChangeHandled = expectation(description: "screen change handled")
             let ordinaryPanel = PanelDismissalMonitor()
             ordinaryPanel.start(
@@ -595,7 +596,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
             )
             PanelDismissalMonitor.screenFrames = { besideAnother }
             NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
-            await fulfillment(of: [screenChangeHandled], timeout: 5)
+            await fulfillment(of: [screenChangeHandled], timeout: failureBound)
             ordinaryPanel.stop()
             let changed = Monitor(
                 id: display.id, displayId: display.displayId,
@@ -620,22 +621,28 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
                 XCTAssertTrue(host.popout === popout)
                 XCTAssertEqual(popout.drawerPlacement, latest)
                 PanelDismissalMonitor.screenFrames = { belowAnother }
+                let (closes, closing) = boundedChanges()
+                let keyboardFocus = popout.onKeyboardFocus
+                popout.onKeyboardFocus = {
+                    keyboardFocus?($0)
+                    closing.yield()
+                }
                 NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
-                await until { host.popout == nil }
+                await closes.wait { host.popout == nil }
                 XCTAssertNil(host.popout)
             }
             XCTAssertNil(host.hiddenBarMenu)
             XCTAssertNil(session.bundleID)
             XCTAssertEqual(releases, 1)
             ready.continuation.finish()
-            await fulfillment(of: [returned], timeout: 5)
+            await fulfillment(of: [returned], timeout: failureBound)
         }
     }
 
     func testTheHiddenBarDrawerOpensOnTheFirstPressWhenNoBarIsShown() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let shell = controller.settings.settingsFileURL.deletingLastPathComponent().appendingPathComponent("shell")
@@ -666,12 +673,12 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         )
         let toggle = manager.makeShellHiddenBarDrawer()
         XCTAssertTrue(toggle.isActive())
-        await until { host.widgets["drawer"]?.package != nil }
+        await waitForWidgetReport(of: host) { host.widgets["drawer"]?.package != nil }
         _ = try XCTUnwrap(host.widgets["drawer"]?.package)
         toggle.show([], main, placement)
         let popout = try XCTUnwrap(host.popout)
         XCTAssertEqual(popout.drawerPlacement, placement)
-        await until { popout.surface.size.width > 0 }
+        await waitForApply(to: [popout.surface]) { popout.surface.size.width > 0 }
         XCTAssertEqual(popout.surface.size, CGSize(width: 260, height: 30))
         XCTAssertTrue(host.slots(for: main).isEmpty)
 
@@ -680,11 +687,11 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         function popout(ctx) return ui.box{ w = 200, h = 30 } end
         """.utf8).write(to: drawer.appendingPathComponent("init.luau"))
         host.rescan()
-        await until { host.popout == nil }
+        await waitForWidgetReport(of: host) { host.popout == nil }
         guard host.popout == nil else { return XCTFail("The old drawer did not close during reload") }
         toggle.show([], main, placement)
         let reloaded = try XCTUnwrap(host.popout)
-        await until { reloaded.surface.size.width > 0 }
+        await waitForApply(to: [reloaded.surface]) { reloaded.surface.size.width > 0 }
         XCTAssertEqual(reloaded.surface.size, CGSize(width: 200, height: 30))
 
         toggle.close(false)
@@ -692,15 +699,15 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testHoverDrawersOpenWhenThePointerReachesTheirScreenEdge() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let monitors = controller.workspaceManager.monitors
         guard let main = monitors.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let point = CGPoint(x: main.frame.maxX - 0.5, y: main.frame.midY)
         let edge = ShellDrawerConfig(id: "probe", edge: .right, widgets: [], hover: true)
         guard ShellEdgeHover.touches(point, edge, main.frame, monitors.map(\.frame)) else {
-            throw XCTSkip("the main display's right edge adjoins another display")
+            throw MissingTestPrerequisite("the main display's right edge adjoins another display")
         }
         let shell = controller.settings.settingsFileURL.deletingLastPathComponent().appendingPathComponent("shell")
         let widget = shell.appendingPathComponent("widgets/test", isDirectory: true)
@@ -730,10 +737,10 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testFlushDashboardDrawersStayOpenUntilThePointerLeavesThem() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let monitors = controller.workspaceManager.monitors
         guard let main = monitors.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let shell = controller.settings.settingsFileURL.deletingLastPathComponent().appendingPathComponent("shell")
         let widget = shell.appendingPathComponent("widgets/test", isDirectory: true)
@@ -762,7 +769,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertTrue(host.toggleDrawer("dashboard", on: main.id))
         let drawer = try XCTUnwrap(host.drawer)
         XCTAssertNil(drawer.holdRegion)
-        await until { drawer.panel.isVisible }
+        await waitForApply(to: drawer.sections.map(\.surface)) { drawer.panel.isVisible }
         XCTAssertNotNil(drawer.holdRegion)
         XCTAssertFalse(drawer.chrome)
         XCTAssertEqual(drawer.sections.first?.surface.view.frame.origin, .zero)
@@ -777,9 +784,9 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testSystemStatsTogglesTheConfiguredWidgetWhereItIsShown() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let display = Monitor(
             id: .init(displayId: CGMainDisplayID()),
@@ -842,6 +849,55 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         XCTAssertNil(host.popout)
     }
 
+    func testToggleSystemStatsOpensAWidgetWithNoLaneOnTheFirstPreferredMonitor() async throws {
+        let display = try XCTUnwrap(NSScreen.main.map { screen in
+            Monitor(
+                id: .init(displayId: screen.displayId ?? 1), displayId: screen.displayId ?? 1, frame: screen.frame,
+                visibleFrame: screen.visibleFrame, hasNotch: false, name: "Main"
+            )
+        })
+        let shell = controller.settings.settingsFileURL.deletingLastPathComponent().appendingPathComponent("shell")
+        let stats = shell.appendingPathComponent("widgets/stats", isDirectory: true)
+        try FileManager.default.createDirectory(at: stats, withIntermediateDirectories: true)
+        try Data("""
+        function render(ctx) return ui.box{ w = 10, h = 10 } end
+        function popout(ctx) return ui.box{ w = 50, h = 30 } end
+        """.utf8).write(to: stats.appendingPathComponent("init.luau"))
+        try Data(
+            "profiles.default.leading = []\nprofiles.default.center = []\nprofiles.default.trailing = [\"test\"]\nprofiles.default.systemStatsWidget = \"stats\"\n"
+                .utf8
+        )
+        .write(to: shell.appendingPathComponent("shell.toml"))
+        let manager = makeManager()
+        defer { manager.cleanup() }
+        manager.apply([barSurface(on: display)])
+        let host = try XCTUnwrap(manager.shellHost)
+        let settled = expectation(description: "The stats widget finishes loading")
+        settled.assertForOverFulfill = false
+        let loadFailureDeadline: TimeInterval = 10
+        func statsState() -> String? {
+            host.widgetReport.widgets.first { $0.name == "stats" }?.state
+        }
+        let published = host.onWidgetsChange
+        host.onWidgetsChange = {
+            published?()
+            if statsState() != "loading" { settled.fulfill() }
+        }
+        XCTAssertEqual(statsState(), "loading")
+        await fulfillment(of: [settled], timeout: loadFailureDeadline)
+        XCTAssertEqual(statsState(), "loaded")
+        XCTAssertEqual(host.systemStatsWidget, "stats")
+        XCTAssertNil(host.config.barLane(of: "stats"))
+        XCTAssertFalse(host.shows("stats", on: display.id))
+
+        XCTAssertTrue(manager.toggleShellSystemStats(preferring: [display]))
+        XCTAssertEqual(host.popout?.widget, "stats")
+        XCTAssertEqual(host.popout?.key.monitor, display.id)
+
+        XCTAssertTrue(manager.toggleShellSystemStats(preferring: [display]))
+        XCTAssertNil(host.popout)
+    }
+
     private func makeManager() -> WorkspaceBarManager {
         let manager = WorkspaceBarManager(
             configDirectory: controller.settings.settingsFileURL.deletingLastPathComponent(),
@@ -855,7 +911,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testTheShellProfileOverridesTheBarSettingsWhileTheHostRuns() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         try Data("""
         profiles.default.leading = []
@@ -918,7 +974,7 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
     }
 
     func testSplitBarsGiveEachIslandItsOwnShellWidgets() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let shell = ShellWidgetHost.shellDirectory(in: controller.settings.settingsFileURL.deletingLastPathComponent())
         XCTAssertTrue(try ShellProfiles.setValue(
             "overlappingMenuBar", at: ShellProfiles.key("workspaceBar", of: "default") + ["position"], in: shell
@@ -957,10 +1013,32 @@ final class ShellWidgetBarLifecycleTests: XCTestCase {
         loaded widget: String? = nil
     ) async {
         let widgets = { manager.barsByMonitor[monitor.id]?.model.snapshot.shellWidgets.count }
-        await until("\(count) shell widgets on \(monitor.name), have \(String(describing: widgets()))") {
+        await waitForBarModel(
+            of: manager, on: monitor, "\(count) shell widgets on \(monitor.name), have \(String(describing: widgets()))"
+        ) {
             if let widget, manager.shellHost?.widgets[widget]?.package == nil { return false }
             return (widgets() ?? 0) >= count
         }
+    }
+
+    private func waitForBarModel(
+        of manager: WorkspaceBarManager,
+        on monitor: Monitor,
+        _ description: @autoclosure () -> String = "",
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: () -> Bool
+    ) async {
+        let (changes, changed) = boundedChanges()
+        await changes.wait(description(), file: file, line: line, arming: {
+            let model = manager.barsByMonitor[monitor.id]?.model
+            withObservationTracking {
+                _ = model?.snapshot
+                _ = model?.hiddenBarJoinEdge
+            } onChange: {
+                changed.yield()
+            }
+        }, until: condition)
     }
 
     private func barSurface(on monitor: Monitor? = nil, items: [WorkspaceBarItem] = []) -> DesiredBarSurface {
@@ -1056,8 +1134,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let sink = Sink()
         sink.world = world
         sink.bars = bars
-        let (changes, changed) = AsyncStream.makeStream(of: Void.self)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { changed.finish() }
+        let (changes, changed) = boundedChanges()
         let resources = ShellResources(
             motion: MotionPolicy(animationsEnabled: animations),
             notifications: notifications,
@@ -1090,9 +1167,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testFinishedNotificationBatchSurvivesHostPopoutAndDrawerReopening() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("notification popouts and drawers need the main display")
+            throw MissingTestPrerequisite("notification popouts and drawers need the main display")
         }
         let main = Monitor.ID(displayId: try XCTUnwrap(screen.displayId))
         let id = UUID()
@@ -1140,10 +1217,11 @@ final class ShellWidgetClickTests: XCTestCase {
         ], notifications: notifications)
         defer { harness.close() }
         XCTAssertTrue(harness.resources.notifications === notifications)
-        await until {
-            notifications.isListening && notifications.current.state == "ready"
-                && harness.host.slots(for: main).first?.id == "notifications"
+        await harness.layoutChanges.wait {
+            notifications.isListening && harness.host.slots(for: main).first?.id == "notifications"
         }
+        await notifications.task?.value
+        XCTAssertEqual(notifications.current.state, "ready")
         let expectedFeedback = "completed:1/1"
         func hasFeedback(_ surface: ShellWidgetSurface) -> Bool {
             !surface.layout.core.elements { surface.text?.string($0.text) == expectedFeedback }.isEmpty
@@ -1153,11 +1231,11 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertTrue(notifications.perform(.dismissAll))
         let actionTask = try XCTUnwrap(notifications.actionTask)
         await actionTask.value
-        await fulfillment(of: [batchEntered], timeout: 10)
+        await fulfillment(of: [batchEntered], timeout: failureBound)
         await notifications.task?.value
         let finished = try XCTUnwrap(notifications.current.dismissAll)
         XCTAssertEqual(finished.fields?["state"]?.string, "completed")
-        await until { hasFeedback(firstPopout.surface) }
+        await waitForApply(to: [firstPopout.surface]) { hasFeedback(firstPopout.surface) }
         XCTAssertTrue(hasFeedback(firstPopout.surface))
         XCTAssertEqual(notifications.current.items, snapshot.items)
 
@@ -1167,7 +1245,7 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertTrue(harness.host.togglePopout(of: "notifications", on: main))
         let reopenedPopout = try XCTUnwrap(harness.host.popout)
         XCTAssertFalse(reopenedPopout === firstPopout)
-        await until { hasFeedback(reopenedPopout.surface) }
+        await waitForApply(to: [reopenedPopout.surface]) { hasFeedback(reopenedPopout.surface) }
         XCTAssertTrue(hasFeedback(reopenedPopout.surface))
         XCTAssertEqual(notifications.current.dismissAll, finished)
         XCTAssertEqual(notifications.current.items, snapshot.items)
@@ -1177,7 +1255,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let firstDrawer = try XCTUnwrap(harness.host.drawer)
         let firstSection = try XCTUnwrap(firstDrawer.sections.first)
         XCTAssertEqual(firstSection.widget, "notifications")
-        await until { hasFeedback(firstSection.surface) }
+        await waitForApply(to: [firstSection.surface]) { hasFeedback(firstSection.surface) }
         XCTAssertTrue(hasFeedback(firstSection.surface))
         XCTAssertEqual(notifications.current.dismissAll, finished)
         XCTAssertEqual(notifications.current.items, snapshot.items)
@@ -1189,7 +1267,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let reopenedDrawer = try XCTUnwrap(harness.host.drawer)
         XCTAssertFalse(reopenedDrawer === firstDrawer)
         let reopenedSection = try XCTUnwrap(reopenedDrawer.sections.first)
-        await until { hasFeedback(reopenedSection.surface) }
+        await waitForApply(to: [reopenedSection.surface]) { hasFeedback(reopenedSection.surface) }
         XCTAssertTrue(hasFeedback(reopenedSection.surface))
         XCTAssertEqual(notifications.current.dismissAll, finished)
         XCTAssertEqual(notifications.current.items, snapshot.items)
@@ -1197,7 +1275,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHostAsksForWindowTitlesOnlyWhileAWidgetReadsThem() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.text{ text = \"t\" .. ctx.data.title } end")
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         try await layoutChanges.change()
@@ -1208,7 +1286,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testStoppingWithAPopoutOpenLeavesWindowTitlesOff() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx) return ui.text{ text = "t" .. ctx.data.title } end
         function popout(ctx) return ui.box{ w = 10, h = 10 } end
@@ -1227,7 +1305,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testTheShellPausesWhileLockedOrWhileTheDisplaysSleep() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = tonumber(ctx.data.vars.w) or 10, h = 10 }
@@ -1262,11 +1340,10 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testTheWidgetReportListsConfigProblemsAsTheConfigChanges() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 } end")
         defer { harness.close() }
-        let (changes, changed) = AsyncStream.makeStream(of: Void.self)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { changed.finish() }
+        let (changes, changed) = boundedChanges()
         harness.host.onWidgetsChange = { changed.yield() }
         var reports = changes.makeAsyncIterator()
         XCTAssertEqual(harness.host.widgetReport.problems, [])
@@ -1287,7 +1364,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsThatIgnoreTitlesDoNotAskForThem() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.text{ text = ctx.data.app .. \"!\" } end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -1297,7 +1374,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testClicksRunCommandsAndHandlers() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -1322,7 +1399,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testRightAndMiddleClicksCarryTheirButtonAndModifiers() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -1356,7 +1433,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testLongTextTruncatesAtItsMaximumWidth() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness(
             "function render(ctx) return ui.text{ text = string.rep(\"W\", 50), maxWidth = 40 } end"
         )
@@ -1372,7 +1449,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHoverAppliesEveryEffectOnThePathAndRestoresThem() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = 30, h = 20, hover = "#FF0000FF", onClick = "switch-workspace 2",
@@ -1391,16 +1468,16 @@ final class ShellWidgetClickTests: XCTestCase {
         surface.hover(at: CGPoint(x: 5, y: 5))
         ShellLayerScene.engineQueue.sync {}
         XCTAssertEqual(pill.backgroundColor?.components?.first, 1)
-        XCTAssertEqual(inner.transform.m11, 1.25, accuracy: 0.001)
+        XCTAssertEqual(inner.transform.m11, 1.25)
 
         surface.hover(at: nil)
         ShellLayerScene.engineQueue.sync {}
         XCTAssertNil(pill.backgroundColor)
-        XCTAssertEqual(inner.transform.m11, 1, accuracy: 0.001)
+        XCTAssertEqual(inner.transform.m11, 1)
     }
 
     func testHelpShowsATooltipAfterTheDelay() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         UserDefaults.standard.set(1, forKey: "NSInitialToolTipDelay")
         defer { UserDefaults.standard.removeObject(forKey: "NSInitialToolTipDelay") }
         let harness =
@@ -1409,15 +1486,21 @@ final class ShellWidgetClickTests: XCTestCase {
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
         try await layoutChanges.change()
         let surface = try harness.barSurface()
+        let (tooltips, tooltipChanged) = boundedChanges()
+        let showTooltip = surface.onTooltip
+        surface.onTooltip = {
+            showTooltip?($0)
+            tooltipChanged.yield()
+        }
         surface.hover(at: CGPoint(x: 5, y: 5))
-        await until { harness.host.tooltip.text != nil }
+        await tooltips.wait { harness.host.tooltip.text != nil }
         XCTAssertEqual(harness.host.tooltip.text, "Focus workspace")
         surface.hover(at: nil)
         XCTAssertNil(harness.host.tooltip.text)
     }
 
     func testSlidersReportBeganChangedAndEndedValues() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             local phases = ctx.state.phases or ""
@@ -1447,7 +1530,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testScrollingAContainerMovesWhichItemIsClicked() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.column{ h = 30, scroll = true,
@@ -1471,10 +1554,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testMaterialsDrawABlurredBackdropUnderTheirTint() async throws {
-        executionTimeAllowance = 60
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else {
-            throw XCTSkip("Reduce Transparency replaces materials with solid fills")
-        }
+        executionTimeAllowance = failureBound
+        ShellWidgetSurface.reducesTransparencyOverride = false
+        defer { ShellWidgetSurface.reducesTransparencyOverride = nil }
         let harness = try harness(
             "function render(ctx) return ui.box{ w = 20, h = 10, material = \"regular\", fill = \"#FF000080\" } end"
         )
@@ -1493,8 +1575,25 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(tint.backgroundColor?.components?.first, 1)
     }
 
+    func testReducedTransparencyPaintsMaterialsAsSolidFills() async throws {
+        executionTimeAllowance = failureBound
+        ShellWidgetSurface.reducesTransparencyOverride = true
+        defer { ShellWidgetSurface.reducesTransparencyOverride = nil }
+        let harness = try harness(
+            "function render(ctx) return ui.box{ w = 20, h = 10, material = \"regular\", fill = \"#FF000080\" } end"
+        )
+        defer { harness.close() }
+        var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+        try await layoutChanges.change()
+        let surface = try harness.barSurface()
+        ShellLayerScene.engineQueue.sync {}
+        let pill = try XCTUnwrap(surface.view.layer?.sublayers?.first?.sublayers?.first)
+        XCTAssertNotNil(pill.backgroundColor)
+        XCTAssertNil(pill.sublayers?.first { $0.zPosition == -2 })
+    }
+
     func testEditingAHelperModuleReloadsTheWidget() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = require(\"@self/size\"), h = 10 } end")
         defer { harness.close() }
         let helper = harness.root.appendingPathComponent("shell/widgets/test/size.luau")
@@ -1512,7 +1611,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsShareModulesFromTheLibFolders() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness(
             "function render(ctx) return ui.box{ w = require(\"../lib/size\"), h = 10 } end",
             files: [
@@ -1535,17 +1634,47 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertFalse(ShellProfiles.names(in: harness.root.appendingPathComponent("shell")).contains("lib"))
     }
 
+    private func waitForNativeLayout(width: CGFloat, in harness: Harness) async throws {
+        let observation = try XCTUnwrap(harness.host.observation)
+        let (readiness, ready) = AsyncStream.makeStream(of: Void.self)
+        observation.onNativeObservationReady = { ready.yield() }
+        defer {
+            observation.onNativeObservationReady = nil
+            ready.finish()
+        }
+        let completed = expectation(description: "Native observation and widget width \(width) are ready")
+        let waiter = Task { @MainActor in
+            var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+            var nativeChanges = readiness.makeAsyncIterator()
+            while harness.slot?.size.width != width || !observation.isUsingNativeObservation {
+                if harness.slot?.size.width != width {
+                    guard await layoutChanges.next() != nil else { return false }
+                } else {
+                    guard await nativeChanges.next() != nil else { return false }
+                }
+            }
+            completed.fulfill()
+            return true
+        }
+        await fulfillment(of: [completed], timeout: failureBound)
+        waiter.cancel()
+        guard await waiter.value else { throw LayoutChangeMissing() }
+    }
+
     func testLinkedSharedLibraryEditsAndRetargetingReloadTheWidgetThroughNativeObservation() async throws {
+        let profileWidth = 12
+        let firstWidth = 34
+        let secondWidth = 67
         let harness = try harness(
             "function render(ctx) return ui.box{ w = require(\"../lib/size\"), h = 10 } end",
             files: [
                 "shell.toml": "profile = \"look\"\nprofiles.look.trailing = [\"test\"]\n",
-                "look/lib/size.luau": "return 12"
+                "look/lib/size.luau": "return \(profileWidth)"
             ]
         )
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
-        while harness.slot?.size.width != 12 {
+        while harness.slot?.size.width != CGFloat(profileWidth) {
             try await layoutChanges.change()
         }
         let first = harness.root.appendingPathComponent("first", isDirectory: true)
@@ -1553,10 +1682,10 @@ final class ShellWidgetClickTests: XCTestCase {
         for folder in [first, second] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        try Data("return 34".utf8).write(to: first.appendingPathComponent("size.luau"))
-        try Data("return 67".utf8).write(to: second.appendingPathComponent("size.luau"))
+        try Data("return \(firstWidth)".utf8).write(to: first.appendingPathComponent("size.luau"))
+        try Data("return \(secondWidth)".utf8).write(to: second.appendingPathComponent("size.luau"))
         let link = harness.root.appendingPathComponent("shell/lib", isDirectory: true)
-        for (index, width) in [34, 45, 56, 67, 78].enumerated() {
+        for (index, width) in [firstWidth, 45, 56, secondWidth, 78].enumerated() {
             switch index {
             case 0:
                 try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first)
@@ -1572,10 +1701,7 @@ final class ShellWidgetClickTests: XCTestCase {
             default:
                 try Data("return \(width)".utf8).write(to: second.appendingPathComponent("size.luau"))
             }
-            let deadline = ContinuousClock.now + .seconds(10)
-            while harness.slot?.size.width != CGFloat(width), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(20))
-            }
+            try await waitForNativeLayout(width: CGFloat(width), in: harness)
             XCTAssertEqual(harness.slot?.size.width, CGFloat(width))
             guard harness.slot?.size.width == CGFloat(width) else { return }
             XCTAssertTrue(harness.host.observation?.isUsingNativeObservation == true)
@@ -1583,12 +1709,13 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testMissingLinkedLibraryTargetsRecoverAndReloadThroughNativeObservation() async throws {
+        let profileWidth = 12
         for relative in [false, true] {
             let harness = try harness(
                 "function render(ctx) return ui.box{ w = require(\"../lib/size\"), h = 10 } end",
                 files: [
                     "shell.toml": "profile = \"look\"\nprofiles.look.trailing = [\"test\"]\n",
-                    "look/lib/size.luau": "return 12"
+                    "look/lib/size.luau": "return \(profileWidth)"
                 ]
             )
             let external = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1598,7 +1725,7 @@ final class ShellWidgetClickTests: XCTestCase {
             }
             try FileManager.default.createDirectory(at: external, withIntermediateDirectories: true)
             var layoutChanges = harness.layoutChanges.makeAsyncIterator()
-            while harness.slot?.size.width != 12 {
+            while harness.slot?.size.width != CGFloat(profileWidth) {
                 try await layoutChanges.change()
             }
             let target = external.appendingPathComponent("missing/lib", isDirectory: true)
@@ -1607,7 +1734,7 @@ final class ShellWidgetClickTests: XCTestCase {
             try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: destination)
             harness.host.rescan()
             XCTAssertTrue(harness.host.watchedPaths.contains(link))
-            for (index, width) in [34, 45, 12, 56, 78].enumerated() {
+            for (index, width) in [34, 45, profileWidth, 56, 78].enumerated() {
                 if index == 2 {
                     try FileManager.default.removeItem(at: target)
                 } else {
@@ -1616,10 +1743,7 @@ final class ShellWidgetClickTests: XCTestCase {
                         to: target.appendingPathComponent("size.luau"), options: index == 4 ? .atomic : []
                     )
                 }
-                let deadline = ContinuousClock.now + .seconds(10)
-                while harness.slot?.size.width != CGFloat(width), ContinuousClock.now < deadline {
-                    try await Task.sleep(for: .milliseconds(20))
-                }
+                try await waitForNativeLayout(width: CGFloat(width), in: harness)
                 XCTAssertEqual(harness.slot?.size.width, CGFloat(width), "relative link: \(relative), step: \(index)")
                 guard harness.slot?.size.width == CGFloat(width) else { break }
                 XCTAssertTrue(harness.host.observation?.isUsingNativeObservation == true)
@@ -1628,7 +1752,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testScrollsReachHandlersWithoutLosingDeltas() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = 10 + (ctx.state.total or 0), h = 10,
@@ -1653,7 +1777,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsStartWithTheCurrentWorldAndFollowUpdates() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let workspace = ShellWorkspace(id: "1", name: "1", focused: true, visible: true, windows: 2)
         let harness = try harness(
             """
@@ -1675,7 +1799,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testEachMonitorRunsItsOwnInstanceWithItsBarData() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let window = ShellBarWindow(id: "ow_a", title: "Notes", focused: true, hidden: false)
         let item = ShellBarItem(
             id: "ow_a",
@@ -1722,8 +1846,8 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testPopoutFlagRunsTheHandlerBeforeOpening() async throws {
-        executionTimeAllowance = 60
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -1750,13 +1874,13 @@ final class ShellWidgetClickTests: XCTestCase {
         click(surface, at: CGPoint(x: 5, y: 5))
         let popout = try XCTUnwrap(harness.host.popout)
         try await layoutChanges.change()
-        await until { popout.surface.size == CGSize(width: 70, height: 5) }
+        await waitForApply(to: [popout.surface]) { popout.surface.size == CGSize(width: 70, height: 5) }
         XCTAssertEqual(popout.surface.size, CGSize(width: 70, height: 5))
     }
 
     func testPopoutHandlerRunsWhenBarDataChangesJustBeforeTheClick() async throws {
-        executionTimeAllowance = 60
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -1796,7 +1920,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testBarDataIsBuiltOnlyWhileWidgetsExist() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("shell", isDirectory: true),
@@ -1807,8 +1931,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let workspace = ShellBarWorkspace(id: "1", name: "1", focused: true, windows: [])
         let sink = Sink()
         sink.bars = [Harness.bar: ShellBarData(monitor: "Main", workspaces: [workspace, workspace])]
-        let (changes, changed) = AsyncStream.makeStream(of: Void.self)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { changed.finish() }
+        let (changes, changed) = boundedChanges()
         let host = ShellWidgetHost(
             configDirectory: root,
             resources: ShellResources(motion: MotionPolicy(animationsEnabled: false)),
@@ -1847,7 +1970,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testCompileFailureShowsABadgeUntilTheWidgetLoads() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 }")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -1866,7 +1989,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testAReloadWithoutARenderFunctionKeepsTheRunningWidget() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness =
             try harness("function render(ctx) return ui.box{ w = tonumber(ctx.data.vars.w) or 10, h = 10 } end")
         defer { harness.close() }
@@ -1890,7 +2013,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testRepeatedRenderFailuresStopTheWidget() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) error(\"tick \" .. ctx.data.seconds) end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -1901,7 +2024,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testSampledNetworkWidgetRendersWithoutUnrelatedDataDemand() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness =
             try harness("function render(ctx) return ui.box{ w = 10 + ctx.data.network.down * 0, h = 10 } end")
         defer { harness.close() }
@@ -1915,7 +2038,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testAFailingWidgetDemandsOnlyTheDataItRead() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = tonumber(ctx.data.vars.w) or error("no width"), h = 10 }
@@ -1938,7 +2061,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testRecoveringFromARenderFailurePublishesTheWidgetReport() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = tonumber(ctx.data.vars.w) or error("no width"), h = 10 }
@@ -1964,7 +2087,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testBrokenOverrideOfABundledWidgetFallsBackUntilItIsFixed() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 } end")
         defer { harness.close() }
         try Data("profiles.default.trailing = [\"test\", \"clock\"]\n".utf8)
@@ -2049,7 +2172,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testBrokenMenuOverridesUseBundledLibrariesAndRecoverWhenFixed() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         for name in ["apple-menu", "app-menu", "omniwm"] {
             let harness = try harness(
                 "function render(ctx) return ui.box{ w = 10, h = 10 } end",
@@ -2062,7 +2185,7 @@ final class ShellWidgetClickTests: XCTestCase {
             )
             defer { harness.close() }
             let bundled = try XCTUnwrap(ShellConfig.bundledWidget(name))
-            await until("bundled fallback for \(name)") {
+            await waitForWidgetReport(of: harness.host, "bundled fallback for \(name)") {
                 guard let state = harness.host.widgets[name], state.sourceURL == bundled else { return false }
                 return state.package != nil || state.lastFailure != nil
             }
@@ -2075,14 +2198,14 @@ final class ShellWidgetClickTests: XCTestCase {
             try Data("function render(ctx) return ui.box{ w = 33, h = 10 } end".utf8).write(to: source)
             harness.host.rescan()
             let slot = { harness.host.slots(for: Harness.monitor).first { $0.id == name } }
-            await until("repaired user widget for \(name)") {
+            await harness.layoutChanges.wait("repaired user widget for \(name)") {
                 slot()?.size.width == 33 && slot()?.failure == nil
             }
         }
     }
 
     func testRemovingAnIslandDropsOnlyItsSurfaces() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness(
             "spanIslands = true\nfunction render(ctx) return ui.box{ w = 10, h = 10 } end",
             bars: Self.splitBars(ShellBarData())
@@ -2106,7 +2229,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHandlerFailureKeepsContentNextToTheBadge() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = 10, h = 10, onClick = function(ctx) error("boom") end }
@@ -2147,8 +2270,8 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testShaderCompileFailureShowsABadgeUntilTheShaderFileIsSaved() async throws {
-        executionTimeAllowance = 60
-        guard ShellShaderGPU.device != nil else { throw XCTSkip("Metal is not available") }
+        executionTimeAllowance = failureBound
+        guard ShellShaderGPU.device != nil else { throw MissingTestPrerequisite("Metal is not available") }
         let harness = try harness("""
         function render(ctx)
             return ui.shader{ source = "glow.metal", w = 10, h = 10 }
@@ -2173,7 +2296,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsSeeScratchpadsAndBadges() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let item = ShellBarItem(
             id: "ow_a",
             bundle: "com.apple.finder",
@@ -2242,7 +2365,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testMenuTargetsOpenFromRightAndControlClicks() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -2284,7 +2407,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testPreviewTargetsReportHoverStartAndEnd() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -2302,6 +2425,51 @@ final class ShellWidgetClickTests: XCTestCase {
         surface.hover(at: CGPoint(x: 15, y: 5))
         surface.hover(at: nil)
         XCTAssertEqual(harness.sink.previews, ["window ow_a", nil])
+    }
+
+    func testStartingADragEndsTheHoverItBeganFromSoADropCannotReopenAPreview() async throws {
+        executionTimeAllowance = failureBound
+        let harness = try harness("""
+        function render(ctx)
+            return ui.box{ w = 30, h = 10, target = "window ow_a", preview = true, drag = true }
+        end
+        """)
+        defer { harness.close() }
+        var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+        try await layoutChanges.change()
+        let surface = try harness.barSurface()
+        surface.hover(at: CGPoint(x: 2, y: 5))
+        XCTAssertEqual(harness.sink.previews, ["window ow_a"])
+        surface.press(at: CGPoint(x: 2, y: 5))
+        surface.drag(to: CGPoint(x: 20, y: 5), screen: CGPoint(x: 100, y: 0))
+        XCTAssertEqual(harness.sink.previews, ["window ow_a", nil])
+        XCTAssertTrue(surface.endDrag(at: CGPoint(x: 110, y: 0)))
+        surface.updatePreview()
+        XCTAssertEqual(harness.sink.previews, ["window ow_a", nil])
+    }
+
+    func testHidingASurfaceEndsItsPreviewAndWithdrawsItsDropTargets() async throws {
+        executionTimeAllowance = failureBound
+        let harness = try harness("""
+        function render(ctx)
+            return ui.row{
+                ui.box{ w = 10, h = 10, target = "window ow_a", preview = true, drag = true },
+                ui.box{ w = 10, h = 10, target = "workspace 1", drop = true },
+            }
+        end
+        """)
+        defer { harness.close() }
+        var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+        try await layoutChanges.change()
+        let surface = try harness.barSurface()
+        let monitor = Harness.monitor
+        XCTAssertEqual(harness.host.dropTargets(on: monitor).map(\.target).sorted(), ["window ow_a", "workspace 1"])
+        XCTAssertFalse(harness.host.dropTargets(on: monitor).contains(where: \.inIsland))
+        surface.hover(at: CGPoint(x: 5, y: 5))
+        XCTAssertEqual(harness.sink.previews, ["window ow_a"])
+        surface.setVisible(false)
+        XCTAssertEqual(harness.sink.previews, ["window ow_a", nil])
+        XCTAssertTrue(harness.host.dropTargets(on: monitor).isEmpty)
     }
 
     func testPreviewFollowsRelayoutUnderAStillPointer() throws {
@@ -2335,7 +2503,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testDragsStartPastTheThresholdAndSuppressTheClick() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -2374,8 +2542,37 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(targets.first { $0.target == "window ow_a" }?.drop, false)
     }
 
+    func testCancellingInputMidDragCancelsInsteadOfDropping() async throws {
+        executionTimeAllowance = failureBound
+        let icon = CGSize(width: 30, height: 10)
+        let harness = try harness("""
+        function render(ctx)
+            return ui.row{ ui.box{ w = \(Int(icon.width)), h = \(Int(icon.height)), target = "window ow_a", drag = true } }
+        end
+        """)
+        defer { harness.close() }
+        var layoutChanges = harness.layoutChanges.makeAsyncIterator()
+        try await layoutChanges.change()
+        let surface = try harness.barSurface()
+        let start = CGPoint(x: icon.width / 2, y: icon.height / 2)
+        let past = CGPoint(x: start.x + ShellWidgetSurface.dragThreshold, y: start.y)
+
+        surface.press(at: start)
+        surface.drag(to: past, screen: past)
+        guard case .began = harness.sink.drags.first else {
+            return XCTFail("the drag did not begin")
+        }
+        surface.cancelInput()
+
+        XCTAssertFalse(harness.sink.drags.contains { if case .ended = $0 { true } else { false } })
+        guard case .cancelled = harness.sink.drags.last else {
+            return XCTFail("the drag was not cancelled")
+        }
+        XCTAssertFalse(surface.endDrag(at: past))
+    }
+
     func testLuauWorkspacesModeRunsTheBundledWorkspacesWidget() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let window = ShellBarWindow(id: "ow_b", title: "Inbox", focused: false, hidden: false)
         let item = { (id: String, count: Int, hidden: Int, badge: String, floating: Bool) in
             ShellBarItem(
@@ -2444,7 +2641,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testSplitIslandsPlaceWidgetsByLaneOrDeclaration() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let window = ShellBarWindow(id: "ow_a", title: "A", focused: true, hidden: false)
         let item = { (id: String) in
             ShellBarItem(id: id, bundle: "", name: "A", focused: false, count: 1, hidden: 0, windows: [window])
@@ -2525,7 +2722,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testProfilesChooseWhichListedWidgetsLoad() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 } end")
         defer { harness.close() }
         let shell = harness.root.appendingPathComponent("shell", isDirectory: true)
@@ -2564,7 +2761,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testApplicationMenuCommandsKeepTheirOwnWidgetAnchors() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -2597,7 +2794,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testTheMenuCommandCarriesTheClickAndMarksItsElementAsTheMenuButton() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -2653,7 +2850,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testBarsCarryTheDragPresentation() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let workspaceId = WorkspaceDescriptor.ID()
         let snapshot = WorkspaceBarSnapshot(
             projection: WorkspaceBarProjection(
@@ -2722,8 +2919,8 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testShiftClicksMoveTheFocusedWindowAndModifiedClicksSkipThePopout() async throws {
-        executionTimeAllowance = 60
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -2794,9 +2991,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHiddenBarItemsReachWidgetsAndActivationPreservesTheIconAnchor() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("edge popouts need the main display")
+            throw MissingTestPrerequisite("edge popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -2845,7 +3042,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testClosingHiddenBarClosesItsMenuAndInvalidatesActions() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
         function render(ctx) return ui.box{ w = 10, h = 10 } end
@@ -2882,7 +3079,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHiddenBarMenuOpensFromABarSlotWithoutAParentPopout() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
         function render(ctx) return ui.box{ w = 10, h = 10 } end
@@ -2908,7 +3105,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testProfileChangeClosesHiddenBarMenuWhenParentSourceAndThemeAreUnchanged() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
         function render(ctx) return ui.box{ w = 10, h = 10 } end
@@ -2943,7 +3140,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHandlersRunCommandsAndReportInvalidOnes() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             print("rendering", 1)
@@ -2971,7 +3168,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testInvalidCommandsReportNoCommandContents() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let hex = "Private reply draft".utf8.map { String(format: "%02x", $0) }.joined()
         let command = "notifications reply com.example.fixture 01234567-89ab-cdef-0123-456789abcdef \(hex)0"
         let harness = try harness("""
@@ -3001,7 +3198,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testRenderCannotRunCommands() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             omniwm.run("switch-workspace 2")
@@ -3018,7 +3215,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testHostDemandsOnlyTheDataWidgetsRead() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10 + (ctx.data.gpu or 0) * 0, h = 10 } end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -3028,7 +3225,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testIconOverrideChangesRedrawWidgetIcons() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.icon{ app = \"com.apple.finder\" } end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -3051,7 +3248,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsReadingTheTimeThroughOsDemandSeconds() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.text{ text = os.date(\"%S\") } end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -3060,7 +3257,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsReadValuesPushedThroughShellVars() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = tonumber(ctx.data.vars.size) or 10, h = 10 }
@@ -3081,7 +3278,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testLanesLoadBundledWidgetsUnlessAUserWidgetSharesTheName() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 10, h = 10 } end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -3107,9 +3304,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testPopoutsWithAnimateMorphToTheirNewSize() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("edge popouts need the main display")
+            throw MissingTestPrerequisite("edge popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3124,22 +3321,29 @@ final class ShellWidgetClickTests: XCTestCase {
         try await layoutChanges.change()
         XCTAssertTrue(harness.host.togglePopout(of: "test", on: main))
         let popout = try XCTUnwrap(harness.host.popout)
-        await until { popout.panel.isVisible && popout.surface.size.width == 100 }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible && popout.surface.size.width == 100 }
         let before = popout.panel.frame
 
         harness.sink.vars = ["w": "180"]
         harness.host.updateVars()
-        await until { popout.surface.size.width == 180 }
+        await waitForApply(to: [popout.surface]) { popout.surface.size.width == 180 }
         let after = popout.panel.frame
         XCTAssertEqual(after.width, max(before.maxX, after.maxX) - min(before.minX, after.minX))
         XCTAssertNotNil(popout.panel.contentView?.subviews.last?.layer?.animation(forKey: ShellPopoutPanel.morphBounds))
-        await until { popout.panel.frame.width == 180 }
+        let (resizes, resized) = boundedChanges()
+        let resizeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResizeNotification,
+            object: popout.panel,
+            queue: nil
+        ) { _ in resized.yield() }
+        defer { NotificationCenter.default.removeObserver(resizeObserver) }
+        await resizes.wait { popout.panel.frame.width == 180 }
     }
 
     func testPopoutsDemandTheDataTheyRead() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("edge popouts need the main display")
+            throw MissingTestPrerequisite("edge popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3167,7 +3371,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsReadTheirSettingsFromShellToml() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             local settings = ctx.data.settings
@@ -3228,7 +3432,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testOnClickShellTriggerReachesAnotherWidgetsTriggerAndReportsAMissingHook() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -3270,9 +3474,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testToggleOpensAWidgetPopoutAtTheScreenEdgeWithoutABarSlot() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("edge popouts need the main display")
+            throw MissingTestPrerequisite("edge popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3293,10 +3497,10 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.sink.vars = ["w": "9"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.surface.size == CGSize(width: 50, height: 30) }
+        await waitForApply(to: [popout.surface]) { popout.surface.size == CGSize(width: 50, height: 30) }
         XCTAssertEqual(popout.surface.size, CGSize(width: 50, height: 30))
-        XCTAssertEqual(popout.panel.frame.maxX, screen.visibleFrame.maxX - 8, accuracy: 0.5)
-        XCTAssertEqual(popout.panel.frame.maxY, screen.visibleFrame.maxY - 5, accuracy: 0.5)
+        XCTAssertEqual(popout.panel.frame.maxX, screen.visibleFrame.maxX - 8)
+        XCTAssertEqual(popout.panel.frame.maxY, screen.visibleFrame.maxY - 5)
         XCTAssertEqual(popout.panel.level, .popUpMenu)
 
         XCTAssertTrue(harness.host.togglePopout(of: "test", on: main))
@@ -3304,9 +3508,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testDrawersStackTheirWidgetsPopoutsAtTheScreenEdgeAsTheOnlyOpenSurface() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3339,12 +3543,12 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertTrue(harness.host.toggle("controls", on: main))
         let drawer = try XCTUnwrap(harness.host.drawer)
         XCTAssertEqual(drawer.sections.map(\.widget), ["test", "second"])
-        await until {
+        await waitForApply(to: drawer.sections.map(\.surface)) {
             drawer.panel.isVisible && drawer.sections.allSatisfy { $0.surface.size.height > 0 }
         }
         XCTAssertEqual(drawer.panel.frame.size, CGSize(width: 80 + 24, height: 12 + 20 + 12 + 30 + 12))
-        XCTAssertEqual(drawer.panel.frame.maxX, screen.visibleFrame.maxX - 8, accuracy: 1)
-        XCTAssertEqual(drawer.panel.frame.midY, screen.visibleFrame.midY, accuracy: 1)
+        XCTAssertEqual(drawer.panel.frame.maxX, screen.visibleFrame.maxX - 8)
+        XCTAssertEqual(drawer.panel.frame.midY, screen.visibleFrame.midY)
         XCTAssertEqual(drawer.sections.map(\.surface.view.frame.minY), [12, 44])
         XCTAssertEqual(drawer.sections.map(\.surface.view.frame.minX), [22, 12])
 
@@ -3359,9 +3563,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testPopoutsFollowTheElementThatOpenedThem() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let harness = try harness("""
         function render(ctx)
@@ -3386,23 +3590,23 @@ final class ShellWidgetClickTests: XCTestCase {
         defer { bar.close() }
         click(surface, at: CGPoint(x: 5, y: 5))
         let popout = try XCTUnwrap(harness.host.popout)
-        await until { popout.panel.isVisible }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
         let opened = popout.panel.frame
 
         harness.sink.vars = ["w": "40"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        XCTAssertEqual(popout.panel.frame.midX, opened.midX + 40, accuracy: 0.5)
+        XCTAssertEqual(popout.panel.frame.midX, opened.midX + 40)
 
         bar.setFrameOrigin(CGPoint(x: bar.frame.minX + 30, y: bar.frame.minY))
-        XCTAssertEqual(popout.panel.frame.midX, opened.midX + 70, accuracy: 0.5)
+        XCTAssertEqual(popout.panel.frame.midX, opened.midX + 70)
         XCTAssertTrue(harness.host.popout === popout)
     }
 
     func testATallPopoutLaysItsContentOutAtThePanelSize() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let harness = try harness("""
         function render(ctx) return ui.box{ w = 10, h = 10, onClick = ui.popout } end
@@ -3424,16 +3628,16 @@ final class ShellWidgetClickTests: XCTestCase {
         defer { bar.close() }
         click(surface, at: CGPoint(x: 5, y: 5))
         let popout = try XCTUnwrap(harness.host.popout)
-        await until { popout.panel.isVisible }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
         XCTAssertLessThan(popout.panel.frame.height, 5000)
         XCTAssertEqual(popout.surface.naturalSize.height, 5000)
         XCTAssertEqual(popout.surface.size, popout.panel.frame.size)
     }
 
     func testAPopoutThatRendersNothingCloses() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let harness = try harness("""
         function render(ctx)
@@ -3460,7 +3664,7 @@ final class ShellWidgetClickTests: XCTestCase {
         defer { bar.close() }
         click(surface, at: CGPoint(x: 5, y: 5))
         let popout = try XCTUnwrap(harness.host.popout)
-        await until { popout.panel.isVisible }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
         let opened = harness.sink.popoutChanges
 
         harness.sink.vars = ["gone": "1"]
@@ -3471,7 +3675,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testClicksOnTheOldTreeWhileAReloadedWidgetIsUnrenderedRunNothing() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             return ui.box{ w = 10, h = 10, onClick = function() omniwm.run("switch-workspace 1") end }
@@ -3555,7 +3759,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testToggleNamesListDrawersAndWidgetsWithPopouts() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx) return ui.box{ w = 10, h = 10 } end
         function popout(ctx) return ui.box{ w = 10, h = 10 } end
@@ -3591,7 +3795,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testTriggersCallTheWidgetsTriggerFunctionAndRerender() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx) return ui.box{ w = ctx.state.width or 5, h = 10 } end
         function trigger(ctx, event)
@@ -3613,7 +3817,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsWithoutATriggerFunctionCannotBeTriggered() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 5, h = 10 } end")
         defer { harness.close() }
         var layoutChanges = harness.layoutChanges.makeAsyncIterator()
@@ -3622,9 +3826,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testTheIslandRootIsListedAndTogglesThroughATriggerWithItsDisplay() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("island toggles need the main display")
+            throw MissingTestPrerequisite("island toggles need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3665,7 +3869,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testTheWidgetReportFollowsLoadsAndFailures() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("function render(ctx) return ui.box{ w = 5, h = 10 } end")
         defer { harness.close() }
         var changes = 0
@@ -3691,9 +3895,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testToggleOpensAHeadlessPopoutOnAMonitorWithoutABar() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("edge popouts need the main display")
+            throw MissingTestPrerequisite("edge popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3716,7 +3920,7 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.sink.vars = ["w": "9"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.surface.size == CGSize(width: 50, height: 30) }
+        await waitForApply(to: [popout.surface]) { popout.surface.size == CGSize(width: 50, height: 30) }
         XCTAssertEqual(popout.surface.size, CGSize(width: 50, height: 30))
         XCTAssertTrue(harness.host.slots(for: main).isEmpty)
         XCTAssertEqual(harness.slot?.size.width, 9)
@@ -3739,14 +3943,14 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     private func assertFrame(_ frame: CGRect, _ expected: CGRect, line: UInt = #line) {
-        XCTAssertEqual(frame.minX, expected.minX, accuracy: 1, line: line)
-        XCTAssertEqual(frame.minY, expected.minY, accuracy: 1, line: line)
-        XCTAssertEqual(frame.maxX, expected.maxX, accuracy: 1, line: line)
-        XCTAssertEqual(frame.maxY, expected.maxY, accuracy: 1, line: line)
+        XCTAssertEqual(frame.minX, expected.minX.rounded(.down), line: line)
+        XCTAssertEqual(frame.minY, expected.minY.rounded(.down), line: line)
+        XCTAssertEqual(frame.maxX, expected.minX.rounded(.down) + expected.width.rounded(.up), line: line)
+        XCTAssertEqual(frame.maxY, expected.minY.rounded(.down) + expected.height.rounded(.up), line: line)
     }
 
     func testTextWrapsUpToItsLineLimit() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let sample = "Version 27.2 (Build 26C5) 5120×2880 @ 120 Hz 1920×1080 @ 60 Hz"
         let harness = try harness("""
         function render(ctx)
@@ -3787,9 +3991,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testBundledHiddenBarWrapsItemsLikeTheNativeDrawer() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let source = try String(
@@ -3803,7 +4007,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let items = (0 ..< 6).map {
             ShellHiddenBarItem(id: "com.example.\($0)#0", name: "\($0)", image: nil, width: 30, height: 16)
         }
-        await until { harness.host.widgets["test"]?.package != nil }
+        await waitForWidgetReport(of: harness.host) { harness.host.widgets["test"]?.package != nil }
         _ = try XCTUnwrap(harness.host.widgets["test"]?.package)
         var previous = 0
         let size = { (data: ShellHiddenBarData) async throws -> CGSize in
@@ -3811,7 +4015,7 @@ final class ShellWidgetClickTests: XCTestCase {
             XCTAssertTrue(harness.host.togglePopout(of: "test", on: main))
             let popout = try XCTUnwrap(harness.host.popout)
             defer { harness.host.closePopout(animated: false) }
-            await until { popout.surface.sequence > previous }
+            await waitForApply(to: [popout.surface]) { popout.surface.sequence > previous }
             XCTAssertGreaterThan(popout.surface.sequence, previous)
             previous = popout.surface.sequence
             return popout.surface.size
@@ -3838,7 +4042,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testWidgetsReadSystemDetails() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let harness = try harness("""
         function render(ctx)
             local system = ctx.data.system
@@ -3862,9 +4066,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testPopoutRootsChooseThePanelChrome() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -3887,14 +4091,14 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.sink.vars = ["w": "9"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.surface.size.width > 0 }
+        await waitForApply(to: [popout.surface]) { popout.surface.size.width > 0 }
         XCTAssertEqual(popout.surface.chrome, ShellPopoutChrome())
         XCTAssertFalse(panel.showsGlass)
 
         harness.sink.vars = ["w": "11", "glass": "1"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.surface.chrome.glass }
+        await waitForApply(to: [popout.surface]) { popout.surface.chrome.glass }
         XCTAssertEqual(popout.surface.chrome, ShellPopoutChrome(glass: true, radius: 14))
         XCTAssertTrue(panel.showsGlass)
         ShellLayerScene.engineQueue.sync {}
@@ -3905,7 +4109,7 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.sink.vars = ["w": "13", "glass": "2"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.surface.chrome.clear }
+        await waitForApply(to: [popout.surface]) { popout.surface.chrome.clear }
         XCTAssertEqual(popout.surface.chrome, ShellPopoutChrome(clear: true))
         XCTAssertFalse(panel.showsGlass)
         XCTAssertFalse(panel.hasShadow)
@@ -3915,7 +4119,7 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testPopoutsHangOffTheBarEdgeCenteredOnTheirElement() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         let element = CGRect(x: 4, y: 500, width: 22, height: 22)
         let bar = CGRect(x: 2, y: 100, width: 26, height: 800)
         let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
@@ -3945,7 +4149,7 @@ final class ShellWidgetClickTests: XCTestCase {
         )
 
         guard let main = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("popouts need the main display")
+            throw MissingTestPrerequisite("popouts need the main display")
         }
         let monitor = Monitor.ID(displayId: CGMainDisplayID())
         let visible = main.visibleFrame
@@ -3973,15 +4177,15 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.sink.vars = ["w": "9"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.panel.isVisible }
-        XCTAssertEqual(popout.panel.frame.minX, side.maxX + 4, accuracy: 0.5)
-        XCTAssertEqual(popout.panel.frame.midY, button.midY, accuracy: 0.5)
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
+        XCTAssertEqual(popout.panel.frame.minX, side.maxX + 4)
+        XCTAssertEqual(popout.panel.frame.midY, button.midY)
     }
 
     func testDrawerPopoutsJoinTheBarFollowItAndUnjoinOnClose() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -4035,8 +4239,8 @@ final class ShellWidgetClickTests: XCTestCase {
         XCTAssertEqual(popout.panel.level, .popUpMenu)
         XCTAssertGreaterThan(layout.body.width, size.width)
         XCTAssertEqual(popout.surface.view.frame.size, size)
-        XCTAssertEqual(popout.surface.view.frame.midX, layout.body.midX, accuracy: 0.5)
-        XCTAssertEqual(popout.surface.view.frame.midY, layout.frame.height - layout.body.midY, accuracy: 0.5)
+        XCTAssertEqual(popout.surface.view.frame.midX, (layout.body.midX - size.width / 2).rounded() + size.width / 2)
+        XCTAssertEqual(popout.surface.view.frame.midY, layout.frame.height - layout.body.midY)
         XCTAssertEqual(log.joins, [first.join])
 
         let second = placement(300)
@@ -4052,9 +4256,9 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testDrawerKeysMoveTheFocusRingAndActivateTheFocusedItem() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -4091,7 +4295,7 @@ final class ShellWidgetClickTests: XCTestCase {
         harness.sink.vars = ["w": "9"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.surface.size == CGSize(width: 60, height: 20) }
+        await waitForApply(to: [popout.surface]) { popout.surface.size == CGSize(width: 60, height: 20) }
         XCTAssertEqual(popout.surface.size, CGSize(width: 60, height: 20))
         XCTAssertTrue(popout.panel.firstResponder === popout.surface.view)
         let rings = try XCTUnwrap(popout.surface.view.layer).flattened
@@ -4138,7 +4342,7 @@ final class ShellWidgetClickTests: XCTestCase {
 
     func testADrawerReopenedWhileTheLastOneClosesStaysRegistered() async throws {
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let placement = HiddenBarPanelPlacement(
             attachment: PopupAttachment(anchor: CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.maxY)),
@@ -4157,15 +4361,15 @@ final class ShellWidgetClickTests: XCTestCase {
             predicate: NSPredicate { _, _ in !closing.panel.isVisible },
             object: nil
         )
-        await fulfillment(of: [hidden], timeout: 10)
+        await fulfillment(of: [hidden], timeout: failureBound)
         XCTAssertTrue(reopened.panel.isVisible)
         XCTAssertTrue(OwnedWindowRegistry.shared.contains(window: reopened.panel))
         XCTAssertFalse(OwnedWindowRegistry.shared.contains(window: closing.panel))
     }
 
     func testAnAnimatedPopoutStaysAliveUntilItsCloseFinishes() async throws {
-        executionTimeAllowance = 60
-        guard !NSScreen.screens.isEmpty else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard !NSScreen.screens.isEmpty else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -4194,7 +4398,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let popout = try XCTUnwrap(harness.host.popout)
         click(surface, at: CGPoint(x: 25, y: 5))
         try await layoutChanges.change()
-        await until { popout.panel.isVisible }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
         XCTAssertTrue(popout.panel.isVisible)
         XCTAssertEqual(popout.surface.transition.from, 0)
         XCTAssertEqual(popout.surface.transition.to, 1)
@@ -4215,7 +4419,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let reopened = try XCTUnwrap(harness.host.popout)
         click(surface, at: CGPoint(x: 25, y: 5))
         try await layoutChanges.change()
-        await until { reopened.panel.isVisible }
+        await waitForApply(to: [reopened.surface]) { reopened.panel.isVisible }
         XCTAssertTrue(reopened.panel.isVisible)
         harness.host.closePopout()
         XCTAssertTrue(harness.host.closingPopout === reopened)
@@ -4225,8 +4429,8 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testABridgedPopoutCoversItsBarItemButLetsItsClicksThrough() async throws {
-        executionTimeAllowance = 60
-        guard !NSScreen.screens.isEmpty else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard !NSScreen.screens.isEmpty else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -4257,7 +4461,7 @@ final class ShellWidgetClickTests: XCTestCase {
         let popout = try XCTUnwrap(harness.host.popout)
         click(surface, at: CGPoint(x: 25, y: 5))
         try await layoutChanges.change()
-        await until { popout.panel.isVisible }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
         XCTAssertTrue(popout.panel.isVisible)
         XCTAssertTrue(popout.isShaped)
         XCTAssertFalse(popout.panel.hasShadow)
@@ -4271,8 +4475,8 @@ final class ShellWidgetClickTests: XCTestCase {
     }
 
     func testAnAttachedPopoutMeetsTheBarEdge() async throws {
-        executionTimeAllowance = 60
-        guard !NSScreen.screens.isEmpty else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard !NSScreen.screens.isEmpty else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -4299,18 +4503,18 @@ final class ShellWidgetClickTests: XCTestCase {
         bar.contentView = surface.view
         click(surface, at: CGPoint(x: 5, y: 5))
         let popout = try XCTUnwrap(harness.host.popout)
-        await until { popout.panel.isVisible }
-        XCTAssertEqual(popout.panel.frame.maxY, bar.frame.minY - PopupAttachment.gap, accuracy: 0.5)
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
+        XCTAssertEqual(popout.panel.frame.maxY, bar.frame.minY - PopupAttachment.gap)
 
         click(surface, at: CGPoint(x: 25, y: 5))
-        await until { abs(popout.panel.frame.maxY - bar.frame.minY) < 0.5 }
-        XCTAssertEqual(popout.panel.frame.maxY, bar.frame.minY, accuracy: 0.5)
-        XCTAssertEqual(popout.panel.frame.midX, bar.frame.minX + 10, accuracy: 0.5)
+        await waitForApply(to: [popout.surface]) { abs(popout.panel.frame.maxY - bar.frame.minY) < 0.5 }
+        XCTAssertEqual(popout.panel.frame.maxY, bar.frame.minY)
+        XCTAssertEqual(popout.panel.frame.midX, bar.frame.minX + 10)
     }
 
     func testPopoutOpensFromBarAndClosesAfterCommand() async throws {
-        executionTimeAllowance = 60
-        guard !NSScreen.screens.isEmpty else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard !NSScreen.screens.isEmpty else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -4340,7 +4544,7 @@ final class ShellWidgetClickTests: XCTestCase {
 
         click(surface, at: CGPoint(x: 25, y: 5))
         try await layoutChanges.change()
-        await until { popout.surface.size == CGSize(width: 50, height: 30) }
+        await waitForApply(to: [popout.surface]) { popout.surface.size == CGSize(width: 50, height: 30) }
         XCTAssertEqual(popout.surface.size, CGSize(width: 50, height: 30))
         XCTAssertTrue(popout.panel.isVisible)
 
@@ -4363,8 +4567,8 @@ final class ShellWidgetClickTests: XCTestCase {
 
 extension ShellWidgetClickTests {
     func testAPopoutsOwnOpenAndCloseSecondsRunExactlyEvenWithAnimationsOff() async throws {
-        executionTimeAllowance = 60
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("popouts need a screen") }
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("popouts need a screen") }
         let harness = try harness("""
         function render(ctx)
             return ui.row{
@@ -4397,11 +4601,11 @@ extension ShellWidgetClickTests {
         let popout = try XCTUnwrap(harness.host.popout)
         click(surface, at: CGPoint(x: 25, y: 5))
         try await layoutChanges.change()
-        await until { popout.panel.isVisible }
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
         XCTAssertEqual(popout.surface.timing, ShellTiming(open: 0.8, close: 0.6))
         XCTAssertEqual(popout.surface.transition.from, 0)
         XCTAssertEqual(popout.surface.transition.to, 1)
-        XCTAssertEqual(popout.surface.transition.duration, 0.8, accuracy: 1e-6)
+        XCTAssertEqual(popout.surface.transition.duration, floatStored(0.8))
         XCTAssertTrue(popout.surface.transition.forced)
         ShellLayerScene.engineQueue.sync {}
         let all = try XCTUnwrap(popout.surface.view.layer).flattened
@@ -4425,9 +4629,9 @@ extension ShellWidgetClickTests {
     }
 
     func testEdgeDrawerSectionsOpenAndCloseOnTheirWidgetsSeconds() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard NSScreen.screens.contains(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -4452,8 +4656,8 @@ extension ShellWidgetClickTests {
         XCTAssertTrue(harness.host.toggle("controls", on: main))
         let drawer = try XCTUnwrap(harness.host.drawer)
         let section = try XCTUnwrap(drawer.sections.first)
-        await until { drawer.panel.isVisible && section.surface.size.height > 0 }
-        XCTAssertEqual(section.surface.transition.duration, 0.6, accuracy: 1e-6)
+        await waitForApply(to: [section.surface]) { drawer.panel.isVisible && section.surface.size.height > 0 }
+        XCTAssertEqual(section.surface.transition.duration, floatStored(0.6))
         XCTAssertTrue(section.surface.transition.forced)
 
         harness.host.closeDrawer()
@@ -4470,9 +4674,9 @@ extension ShellWidgetClickTests {
     }
 
     func testHiddenBarStyleDrawerPopoutsKeepTheirSurfaceUntilTheirOwnCloseEnds() async throws {
-        executionTimeAllowance = 60
+        executionTimeAllowance = failureBound
         guard let screen = NSScreen.screens.first(where: { $0.displayId == CGMainDisplayID() }) else {
-            throw XCTSkip("drawers need the main display")
+            throw MissingTestPrerequisite("drawers need the main display")
         }
         let main = Monitor.ID(displayId: CGMainDisplayID())
         let harness = try harness("""
@@ -4522,8 +4726,8 @@ extension ShellWidgetClickTests {
         harness.sink.vars = ["w": "9"]
         harness.host.updateVars()
         try await layoutChanges.change()
-        await until { popout.panel.isVisible }
-        XCTAssertEqual(popout.surface.transition.duration, 0.5, accuracy: 1e-6)
+        await waitForApply(to: [popout.surface]) { popout.panel.isVisible }
+        XCTAssertEqual(popout.surface.transition.duration, 0.5)
         XCTAssertTrue(popout.surface.transition.forced)
 
         harness.host.closePopout()

@@ -146,7 +146,7 @@ final class OverviewStructuralCommandTests: XCTestCase {
         fixture.controller.windowActionHandler.dismissOverview()
 
         XCTAssertFalse(fixture.controller.isOverviewOpen())
-        await fulfillment(of: [focused], timeout: 1)
+        await fulfillment(of: [focused], timeout: failureBound)
         XCTAssertEqual(fixture.focusRecorder.activatedPIDs, [])
         XCTAssertEqual(fixture.focusRecorder.focusedTokens, [fullscreen.id])
         XCTAssertEqual(fixture.focusRecorder.raisedCount, 1)
@@ -473,24 +473,7 @@ final class OverviewStructuralCommandTests: XCTestCase {
             )?.didMutate == true
         )
 
-        let refreshController = fixture.controller.layoutRefreshController
-        for _ in 0 ..< 100 {
-            if refreshController.layoutState.activeRefreshTask == nil,
-               refreshController.layoutState.activeRefresh == nil,
-               refreshController.layoutState.pendingRefresh == nil
-            {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try Task.checkCancellation()
-        guard refreshController.layoutState.activeRefreshTask == nil,
-              refreshController.layoutState.activeRefresh == nil,
-              refreshController.layoutState.pendingRefresh == nil
-        else {
-            XCTFail("Coalesced structural refresh did not finish within 100 samples")
-            return
-        }
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(fixture.controller)
 
         XCTAssertEqual(refreshedWorkspaceSets.count, 1)
         XCTAssertEqual(refreshedWorkspaceSets.first, [firstWorkspaceId, secondWorkspaceId])
@@ -1126,7 +1109,7 @@ final class OverviewStructuralCommandTests: XCTestCase {
         prepared.overview.drag.beginDrag(on: fixture.monitor.id, handle: dragged, startPoint: .zero)
         prepared.overview.drag.updateDrag(on: fixture.monitor.id, at: dropPoint)
         prepared.overview.drag.endDrag(on: fixture.monitor.id, at: dropPoint)
-        try await waitForLayoutRefreshes(fixture)
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(fixture.controller)
 
         let engine = try XCTUnwrap(fixture.controller.dwindleEngine)
         XCTAssertNil(engine.findNode(for: dragged.id, in: sourceWorkspaceId))
@@ -1346,15 +1329,15 @@ final class OverviewStructuralCommandTests: XCTestCase {
         let stateAfterCommand = controller.workspaceManager.niriViewportState(for: workspaceId)
         let cameraPreservingOffset = cameraBefore - stateAfterCommand.columnX(at: 2, columns: reordered, gap: gap)
         XCTAssertEqual(stateAfterCommand.activeColumnIndex, 2)
-        XCTAssertEqual(stateAfterCommand.viewOffset, cameraPreservingOffset, accuracy: 0.001)
+        XCTAssertEqual(stateAfterCommand.viewOffset, cameraPreservingOffset)
 
         while let task = refresh.layoutState.activeRefreshTask { await task.value }
 
         let stateAfterRelayout = controller.workspaceManager.niriViewportState(for: workspaceId)
         XCTAssertEqual(stateAfterRelayout.activeColumnIndex, 2)
-        XCTAssertEqual(stateAfterRelayout.viewOffset, cameraPreservingOffset, accuracy: 0.001)
+        XCTAssertEqual(stateAfterRelayout.viewOffset, cameraPreservingOffset)
         let stationaryAfter = try XCTUnwrap(engine.captureWindowFrames(in: workspaceId)[stationary.id])
-        XCTAssertEqual(stationaryAfter.minX, stationaryBefore.minX, accuracy: 0.001)
+        XCTAssertEqual(stationaryAfter.minX, stationaryBefore.minX)
     }
 
     func testConsumeAndExpelPreserveOverviewViewportInBothOrientations() async throws {
@@ -1413,13 +1396,15 @@ final class OverviewStructuralCommandTests: XCTestCase {
                 XCTAssertEqual(
                     view.layout.scrollOffset,
                     before.scrollOffset,
-                    accuracy: 0.001,
                     "\(orientation), \(command)"
                 )
                 XCTAssertEqual(
                     axis.minimum(afterFrame),
                     axis.minimum(beforeFrame),
-                    accuracy: 0.001,
+                    accuracy: CGFloat.rounding(
+                        operations: 10,
+                        at: fixture.monitor.frame.width * CGFloat(handles.count)
+                    ),
                     "\(orientation), \(command)"
                 )
                 XCTAssertEqual(
@@ -1432,13 +1417,16 @@ final class OverviewStructuralCommandTests: XCTestCase {
                 overview.refreshCachedOverviewProjection(affectedWorkspaceIds: [workspaceId], revealingSelection: false)
                 XCTAssertEqual(
                     snapshot.viewportPosition - (view.layout.stripPanByWorkspace[workspaceId] ?? 0),
-                    viewportOrigin,
-                    accuracy: 0.001
+                    viewportOrigin
                 )
             }
             XCTAssertNotEqual(view.layout.stripPanRevealing(selected), 0)
             overview.input.selectTab(selected, on: fixture.monitor.id)
-            XCTAssertEqual(view.layout.stripPanRevealing(selected), 0, accuracy: 0.001)
+            XCTAssertEqual(
+                view.layout.stripPanRevealing(selected),
+                0,
+                accuracy: CGFloat.rounding(operations: 4, at: fixture.monitor.frame.width * CGFloat(handles.count))
+            )
             let sourceScrollOffset = view.layout.scrollOffset
 
             XCTAssertTrue(overview.executeStructuralHotkey(.workspace(.moveTo(2)), selectedHandle: selected)?
@@ -1457,8 +1445,7 @@ final class OverviewStructuralCommandTests: XCTestCase {
                     currentOffset: view.layout.scrollOffset,
                     layout: view.layout,
                     screenFrame: OverviewLayoutCalculator.viewportFrame(for: fixture.monitor.frame)
-                ),
-                accuracy: 0.001
+                )
             )
         }
     }
@@ -1630,19 +1617,6 @@ final class OverviewStructuralCommandTests: XCTestCase {
         return (overview, layout)
     }
 
-    private func waitForLayoutRefreshes(_ fixture: Fixture) async throws {
-        let refreshController = fixture.controller.layoutRefreshController
-        for _ in 0 ..< 200 {
-            if refreshController.layoutState.activeRefreshTask == nil,
-               refreshController.layoutState.pendingRefresh == nil
-            {
-                return
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("Layout refreshes did not settle")
-    }
-
     private func addManagedWindow(
         pid: pid_t,
         windowId: Int,
@@ -1675,11 +1649,7 @@ final class OverviewStructuralCommandTests: XCTestCase {
         _ fixture: Fixture,
         _ body: () throws -> T
     ) rethrows -> T {
-        let blocker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
+        let blocker = WindowAdmissionTestSupport.parkedTask()
         let refreshController = fixture.controller.layoutRefreshController
         refreshController.layoutState.activeRefreshTask = blocker
         refreshController.layoutState.activeRefresh = .init(

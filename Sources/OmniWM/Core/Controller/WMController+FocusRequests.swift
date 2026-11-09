@@ -13,6 +13,8 @@ extension WMController {
         defersRetryRaise: Bool = false,
         requiresWorkerRaise: Bool = false
     ) -> ManagedFocusRequest? {
+        let token = workspaceManager.entry(for: token)?.target.hostedMetadata == nil
+            ? token : shellAppWindowManager.activeSheet(for: token) ?? token
         guard let entry = focusableEntry(for: token, origin: origin) else { return nil }
         let handoff = prepareFocusHandoff(for: token)
         let requiresWorkerRaise = requiresWorkerRaise && !raisesWindow
@@ -35,6 +37,7 @@ extension WMController {
         {
             dispatchRetryRaise(for: request, refronting: false)
         }
+        guard entry.axRef != nil else { return request }
         windowFocusOperations.afterSubmittedFocus { [weak self] in
             guard let self,
                   intentLedger.activeManagedRequest(requestId: request.requestId)?.phase == .awaitingConfirmation
@@ -45,6 +48,19 @@ extension WMController {
             )
         }
         return request
+    }
+
+    func focusWindowAfterLayout(
+        _ token: WindowToken,
+        in workspaceId: WorkspaceDescriptor.ID
+    ) -> LayoutRefreshController.PostLayoutAction {
+        { [weak self] in
+            guard let self,
+                  activeWorkspace()?.id == workspaceId,
+                  workspaceManager.entry(for: token)?.workspaceId == workspaceId
+            else { return }
+            focusWindow(token, raisesWindow: false, requiresWorkerRaise: true)
+        }
     }
 
     private func deferInactiveDwindleGroupFocus(

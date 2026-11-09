@@ -15,6 +15,11 @@ private struct FocusTimer {
 
 @MainActor
 private enum Focus {
+    static let lead = 0.378
+    static let trail = 0.472
+    static let slide = 0.424
+    static let bounce = 0.19
+
     static func role(_ color: Color) -> (role: ShellRole?, alpha: Double) {
         (ShellRole(rawValue: Int(color.role & 0xFF) - 1), Double(color.role >> 8) / 255)
     }
@@ -23,14 +28,18 @@ private enum Focus {
         sin((frame * frequency + seed) * .pi / 180)
     }
 
+    static func number(_ value: Double) -> Double {
+        (value * 1000).rounded() / 1000
+    }
+
     static func head(_ path: String) -> CGPoint {
         let numbers = path.split(separator: " ").dropFirst().prefix(2).compactMap { Double($0) }
         return CGPoint(x: numbers[0], y: numbers[1])
     }
 
-    static func slide(_ time: Double) -> Double {
-        let frequency = 2 * Double.pi / 0.424
-        let decay = (1 - 0.19) * frequency
+    static func spring(_ response: Double, _ time: Double) -> Double {
+        let frequency = 2 * Double.pi / response
+        let decay = (1 - bounce) * frequency
         let damped = (frequency * frequency - decay * decay).squareRoot()
         return 1 - exp(-decay * time) * (cos(damped * time) + decay / damped * sin(damped * time))
     }
@@ -168,30 +177,30 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
         let widget = try desk()
         let thumb = try recipe(widget, "chip-thumb")
         XCTAssertTrue(thumb.flat)
-        XCTAssertEqual(thumb.rim, 0.16, accuracy: 1e-6)
+        XCTAssertEqual(thumb.rim, 0.16)
         XCTAssertEqual(thumb.blend, 0)
         XCTAssertEqual(thumb.shadowOffset, .zero)
         let body = try paint(widget, "chip-thumb")
         XCTAssertEqual(Focus.role(body.fill).role, .accent)
-        XCTAssertEqual(Focus.role(body.fill).alpha, 1, accuracy: 0.003)
+        XCTAssertEqual(Focus.role(body.fill).alpha, 1)
         XCTAssertEqual(Focus.role(body.shadow).role, .accent)
-        XCTAssertEqual(Focus.role(body.shadow).alpha, 0.42, accuracy: 0.003)
-        XCTAssertEqual(Double(body.shadowRadius), 9 * du, accuracy: 1e-4)
+        XCTAssertEqual(Focus.role(body.shadow).alpha, (0.42 * 255).rounded() / 255)
+        XCTAssertEqual(Double(body.shadowRadius), floatStored(9 * du))
         XCTAssertFalse(body.gradientSpecified)
         let chip = try VitreusFixture.frame(widget, key: "chip-30")
         let shape = try VitreusFixture.frame(widget, key: "chip-thumb-shape")
-        XCTAssertEqual(shape.midX, chip.midX, accuracy: 0.01)
-        XCTAssertEqual(shape.midY, chip.midY, accuracy: 0.01)
-        XCTAssertEqual(shape.width, 52 * du, accuracy: 0.01)
-        XCTAssertEqual(shape.height, 24 * du, accuracy: 0.01)
-        XCTAssertEqual(Double(try paint(widget, "chip-thumb-shape").cornerRadius), 10 * du, accuracy: 1e-4)
+        XCTAssertEqual(shape.midX, chip.midX, accuracy: CGFloat.floatRounding(operations: 12, at: chip.maxX))
+        XCTAssertEqual(shape.midY, chip.midY, accuracy: CGFloat.floatRounding(operations: 6, at: chip.maxY))
+        XCTAssertEqual(shape.width, floatStored(52 * du))
+        XCTAssertEqual(shape.height, floatStored(24 * du))
+        XCTAssertEqual(Double(try paint(widget, "chip-thumb-shape").cornerRadius), floatStored(10 * du))
         let edges = try XCTUnwrap(morph(widget, "chip-thumb-shape").edges)
-        XCTAssertEqual(edges.lead.response, 0.378, accuracy: 1e-6)
-        XCTAssertEqual(edges.lead.bounce, 0.19, accuracy: 1e-6)
-        XCTAssertEqual(edges.trail.response, 0.472, accuracy: 1e-6)
-        XCTAssertEqual(edges.trail.bounce, 0.19, accuracy: 1e-6)
-        XCTAssertEqual(edges.thin, 3.0 / 24, accuracy: 1e-6)
-        XCTAssertEqual(edges.unit, 8 * du, accuracy: 1e-4)
+        XCTAssertEqual(edges.lead.response, Focus.lead)
+        XCTAssertEqual(edges.lead.bounce, Focus.bounce)
+        XCTAssertEqual(edges.trail.response, Focus.trail)
+        XCTAssertEqual(edges.trail.bounce, Focus.bounce)
+        XCTAssertEqual(edges.thin, 3.0 / 24)
+        XCTAssertEqual(edges.unit, 8 * du)
         for index in 1 ... 2 {
             XCTAssertEqual(
                 try morph(widget, "chip-thumb-outline-\(index)").track, VitreusFixture.key("chip-thumb-shape")
@@ -201,6 +210,18 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
     }
 
     func testChipThumbStretchesAlongItsTravelAsVitreusDoesAndLandsOnTheChosenChip() throws {
+        let times = (0 ... 160).map { Double($0) * 0.005 }
+        let centreGap = times.reduce(0.0) { gap, time in
+            let edges = (Focus.spring(Focus.lead, time) + Focus.spring(Focus.trail, time)) / 2
+            return max(gap, abs(edges - Focus.spring(Focus.slide, time)))
+        }
+        func edgeSpread(_ lead: Double, _ trail: Double) -> Double {
+            times.reduce(0.0) { max($0, Focus.spring(lead, $1) - Focus.spring(trail, $1)) }
+        }
+        let halfStatedDigit = 0.001 / 2
+        let spreadDigit = edgeSpread(Focus.lead - halfStatedDigit, Focus.trail + halfStatedDigit)
+            - edgeSpread(Focus.lead, Focus.trail)
+        let (stretch, thin) = (8 * du, 3 * du)
         for (target, slots) in [("chip-60", 2.0), ("chip-15", -1.0)] {
             let widget = try desk(scale: 1)
             let renderer = try animate(widget)
@@ -212,26 +233,29 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
             let outline = try VitreusFixture.element(widget, key: "chip-thumb-outline-1").slot
             let scene = widget.surface.scene
             let rest = 52 * du
+            let travel = abs(slots) * pitch * du
+            let frameRounding = Double.floatRounding(operations: 12, at: destination.maxX)
+            let centreBound = travel * centreGap + frameRounding
+            let stretchBound = travel * spreadDigit + frameRounding
             try ShellLayerScene.engineQueue.sync {
                 let entry = try XCTUnwrap(scene.shapeTracks.entries[slot], target)
                 XCTAssertNotNil(entry.edges, target)
                 let origin = entry.terminal.rect.midX - (destination.midX - start.midX)
                 var peak = (excess: 0.0, height: 0.0)
-                for step in 0 ... 160 {
-                    let time = Double(step) * 0.005
+                for time in times {
                     let rect = entry.shape(at: entry.begin + time).rect
-                    let vitreus = origin + slots * pitch * du * Focus.slide(time)
-                    XCTAssertEqual(rect.midX, vitreus, accuracy: 0.3 * abs(slots) * du, "\(target) \(time)")
+                    let vitreus = origin + slots * pitch * du * Focus.spring(Focus.slide, time)
+                    XCTAssertEqual(rect.midX, vitreus, accuracy: centreBound, "\(target) \(time)")
                     if rect.width - rest > peak.excess { peak = (rect.width - rest, rect.height) }
                 }
-                XCTAssertEqual(peak.excess, 8 * abs(slots) * du, accuracy: 0.25 * abs(slots) * du, target)
-                XCTAssertEqual(peak.height, 21 * du, accuracy: 0.2 * du, target)
-                XCTAssertEqual(entry.terminal.rect.width, rest, accuracy: 0.01, target)
-                XCTAssertEqual(entry.terminal.rect.height, 24 * du, accuracy: 0.01, target)
+                XCTAssertEqual(peak.excess, abs(slots) * stretch, accuracy: stretchBound, target)
+                XCTAssertEqual(peak.height, 24 * du - thin, accuracy: stretchBound * thin / stretch, target)
+                XCTAssertEqual(entry.terminal.rect.width, floatStored(rest), target)
+                XCTAssertEqual(entry.terminal.rect.height, floatStored(24 * du), target)
                 XCTAssertNotNil(scene.layers[outline]?.animation(forKey: ShellLayerScene.pathTrackKey), target)
             }
             let landed = try VitreusFixture.frame(widget, key: "chip-thumb-shape")
-            XCTAssertEqual(landed.midX, destination.midX, accuracy: 0.01, target)
+            XCTAssertEqual(landed.midX, destination.midX, accuracy: frameRounding, target)
         }
     }
 
@@ -239,19 +263,19 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
         let widget = try desk()
         let chips = try strokes(widget, "chips-outline")
         let first = Focus.head(chips[0])
-        XCTAssertEqual(first.x, 16 * du + 0.18 * du * Focus.wave(0, 57, 71000), accuracy: 0.002)
-        XCTAssertEqual(first.y, 0.18 * du * Focus.wave(0, 62, 71060), accuracy: 0.002)
+        XCTAssertEqual(first.x, Focus.number(16 * du + 0.18 * du * Focus.wave(0, 57, 71000)))
+        XCTAssertEqual(first.y, Focus.number(0.18 * du * Focus.wave(0, 62, 71060)))
         let shifted = Focus.head(chips[1])
-        XCTAssertEqual(shifted.x, 16.35 * du + 0.18 * du * Focus.wave(0, 72, 72300), accuracy: 0.002)
-        XCTAssertEqual(shifted.y, 0.28 * du + 0.18 * du * Focus.wave(0, 77, 72360), accuracy: 0.002)
+        XCTAssertEqual(shifted.x, Focus.number(16.35 * du + 0.18 * du * Focus.wave(0, 72, 72300)))
+        XCTAssertEqual(shifted.y, Focus.number(0.28 * du + 0.18 * du * Focus.wave(0, 77, 72360)))
         for (index, width, alpha) in [(1, 1.3, 0.6), (2, 0.9, 0.2)] {
             let stroke = try paint(widget, "chips-outline-\(index)")
-            XCTAssertEqual(Double(stroke.strokeWidth), width * du, accuracy: 1e-4)
+            XCTAssertEqual(Double(stroke.strokeWidth), floatStored(width * du))
             XCTAssertEqual(Focus.role(stroke.stroke).role, .foreground)
-            XCTAssertEqual(Focus.role(stroke.stroke).alpha, alpha, accuracy: 0.003)
+            XCTAssertEqual(Focus.role(stroke.stroke).alpha, alpha)
         }
         let rest = try ["start", "reset"].map { try strokes(widget, "\($0)-outline") }
-        XCTAssertEqual(Focus.head(rest[0][0]).x, 14 * du + 0.18 * du * Focus.wave(0, 57, 71000), accuracy: 0.002)
+        XCTAssertEqual(Focus.head(rest[0][0]).x, Focus.number(14 * du + 0.18 * du * Focus.wave(0, 57, 71000)))
         XCTAssertTrue(timers(widget).isEmpty)
         let idle = omni_vm_service_stats(widget.vm).reserved
         for (key, resting) in zip(["start", "reset"], rest) {
@@ -260,14 +284,14 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
             XCTAssertEqual(armed.map(\.request.seconds), [0.2], key)
             XCTAssertEqual(armed.map(\.cancelled), [false], key)
             let hovered = try strokes(widget, "\(key)-outline")
-            XCTAssertEqual(Focus.head(hovered[0]).x, 14 * du + 0.43 * du * Focus.wave(1, 57, 71000), accuracy: 0.002)
-            XCTAssertEqual(Focus.head(hovered[0]).y, 0.43 * du * Focus.wave(1, 62, 71060), accuracy: 0.002)
+            XCTAssertEqual(Focus.head(hovered[0]).x, Focus.number(14 * du + 0.43 * du * Focus.wave(1, 57, 71000)))
+            XCTAssertEqual(Focus.head(hovered[0]).y, Focus.number(0.43 * du * Focus.wave(1, 62, 71060)))
             XCTAssertEqual(try strokes(widget, "chips-outline"), chips, key)
             VitreusFixture.complete(widget, try XCTUnwrap(armed.first).request)
             VitreusFixture.show(widget)
             XCTAssertEqual(timers(widget).map(\.cancelled), [false], key)
             let boiled = try strokes(widget, "\(key)-outline")
-            XCTAssertEqual(Focus.head(boiled[0]).x, 14 * du + 0.43 * du * Focus.wave(2, 57, 71000), accuracy: 0.002)
+            XCTAssertEqual(Focus.head(boiled[0]).x, Focus.number(14 * du + 0.43 * du * Focus.wave(2, 57, 71000)))
             XCTAssertNotEqual(boiled, hovered, key)
             XCTAssertEqual(omni_vm_service_stats(widget.vm).reserved, idle + 1, key)
             try hover(widget, key, .ended)
@@ -291,7 +315,7 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
         VitreusFixture.deliver(widget, from: began)
         var pending = timers(widget)
         XCTAssertEqual(pending.map(\.cancelled), [false])
-        XCTAssertEqual(Double(try paint(widget, "start-glass").shadowRadius), 14 * du, accuracy: 1e-4)
+        XCTAssertEqual(Double(try paint(widget, "start-glass").shadowRadius), floatStored(14 * du))
         XCTAssertEqual(omni_vm_service_stats(widget.vm).reserved, idle + 1)
         VitreusFixture.trigger(widget.instance, "desk-close", nil)
         VitreusFixture.show(widget)
@@ -306,7 +330,7 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
         XCTAssertEqual(ticks, 2)
         XCTAssertEqual(omni_vm_service_stats(widget.vm).reserved, idle)
         VitreusFixture.open(widget)
-        XCTAssertEqual(Double(try paint(widget, "start-glass").shadowRadius), 8 * du, accuracy: 1e-4)
+        XCTAssertEqual(Double(try paint(widget, "start-glass").shadowRadius), floatStored(8 * du))
         XCTAssertEqual(try strokes(widget, "start-outline"), rest)
         XCTAssertTrue(timers(widget).isEmpty)
     }
@@ -315,7 +339,7 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
         let widget = try desk(scale: 1)
         let start = try recipe(widget, "start-glass")
         XCTAssertTrue(start.flat)
-        XCTAssertEqual(start.rim, 0.2, accuracy: 1e-6)
+        XCTAssertEqual(start.rim, 0.2)
         XCTAssertEqual(start.gradientAngle, 90)
         XCTAssertEqual(start.shadowOffset, .zero)
         let body = try paint(widget, "start-glass")
@@ -326,14 +350,14 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
         for key in ["start-glass", "start-glass-shape"] {
             XCTAssertEqual(try VitreusFixture.frame(widget, key: key), button, key)
         }
-        XCTAssertEqual(Double(try paint(widget, "start-glass-shape").cornerRadius), 14 * du, accuracy: 1e-4)
-        XCTAssertEqual(try content(widget, "start").pressScale, 0.94, accuracy: 1e-6)
+        XCTAssertEqual(Double(try paint(widget, "start-glass-shape").cornerRadius), floatStored(14 * du))
+        XCTAssertEqual(try content(widget, "start").pressScale, 0.94)
         let glass = try VitreusFixture.element(widget, key: "start-glass")
         let surface = widget.surface
         guard case let .spring(response, bounce)? = surface.animation(for: glass)?.motion else {
             return XCTFail("the Start glass has no spring")
         }
-        XCTAssertEqual(response, 2 * .pi * 0.14 / 6.64, accuracy: 1e-6)
+        XCTAssertEqual(response, 2 * .pi * 0.14 / 6.64)
         XCTAssertEqual(bounce, 0)
         let renderer = try animate(widget)
         defer { withExtendedLifetime(renderer) {} }
@@ -344,10 +368,15 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
                 .first { $0.keyPath?.hasSuffix("radius") == true }
         }
         let glow = try XCTUnwrap(radius, "the Start glow radius does not ease")
-        XCTAssertEqual(try XCTUnwrap(glow.fromValue as? NSNumber).doubleValue, 8 * du, accuracy: 1e-3)
-        XCTAssertEqual(try XCTUnwrap(glow.toValue as? NSNumber).doubleValue, 14 * du, accuracy: 1e-3)
-        XCTAssertEqual(glow.stiffness, pow(6.64 / 0.14, 2), accuracy: 1)
-        XCTAssertEqual(glow.damping, 2 * 6.64 / 0.14, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(glow.fromValue as? NSNumber).doubleValue, floatStored(8 * du))
+        XCTAssertEqual(try XCTUnwrap(glow.toValue as? NSNumber).doubleValue, floatStored(14 * du))
+        let frequency: CGFloat = 6.64 / 0.14
+        XCTAssertEqual(
+            glow.stiffness,
+            frequency * frequency,
+            accuracy: CGFloat.rounding(operations: 18, at: frequency * frequency)
+        )
+        XCTAssertEqual(glow.damping, 2 * frequency, accuracy: CGFloat.rounding(operations: 8, at: 2 * frequency))
     }
 
     func testFocusButtonsAndThumbRenderTheirVitreusColoursAndGlowAtTwoX() throws {
@@ -370,14 +399,15 @@ final class ShellVitreusFocusPolishTests: XCTestCase {
             ))
             for channel in 0 ..< 3 {
                 let span = Double(to[channel] - from[channel])
-                XCTAssertEqual(Double(top[channel]), Double(from[channel]) + fraction * span, accuracy: 3)
-                XCTAssertEqual(Double(bottom[channel]), Double(to[channel]) - fraction * span, accuracy: 3)
+                let gradientBound = 0.5 + abs(span) / Double(button.height) / Double(scale) / 2
+                XCTAssertEqual(Double(top[channel]), Double(from[channel]) + fraction * span, accuracy: gradientBound)
+                XCTAssertEqual(Double(bottom[channel]), Double(to[channel]) - fraction * span, accuracy: gradientBound)
             }
             XCTAssertEqual(top[3], 255)
         }
         let mint = sample(resting, CGPoint(x: thumb.minX + 4 * du, y: thumb.midY - 6 * du))
         for (channel, value) in [0xBD, 0xD6, 0x9E, 0xFF].enumerated() {
-            XCTAssertEqual(mint[channel], value, accuracy: 3, "\(scale)x thumb")
+            XCTAssertEqual(mint[channel], value, "\(scale)x thumb")
         }
         let halo = { (bytes: [UInt8], gap: Double) in
             sample(bytes, CGPoint(x: button.midX + 30 * du, y: button.minY - gap * du))[1]
@@ -402,7 +432,7 @@ extension ShellVitreusFocusPolishTests {
             VitreusFixture.show(widget)
         }
         let boiled = try strokes(widget, "reset-outline")
-        XCTAssertEqual(Focus.head(boiled[0]).x, 14 * du + 0.43 * du * Focus.wave(15, 57, 71000), accuracy: 0.002)
+        XCTAssertEqual(Focus.head(boiled[0]).x, Focus.number(14 * du + 0.43 * du * Focus.wave(15, 57, 71000)))
         let scene = widget.surface.scene
         for (index, stroke) in boiled.enumerated() {
             let key = "reset-outline-\(index + 1)"

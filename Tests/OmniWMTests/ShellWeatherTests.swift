@@ -147,7 +147,7 @@ final class ShellWeatherTests: XCTestCase {
         XCTAssertTrue(loads.all.isEmpty)
 
         feed.setDemand(ShellDataKey.weather.bit, cadence: .of([(ShellDataKey.weather.bit, nil)]))
-        await fulfillment(of: [firstReading], timeout: 5)
+        await fulfillment(of: [firstReading], timeout: failureBound)
         XCTAssertEqual(loads.all, [ShellWeatherLocation(place: .city("Toronto"))])
 
         feed.setDemand(
@@ -163,7 +163,7 @@ final class ShellWeatherTests: XCTestCase {
         feed.setWeatherLocation(paris)
         XCTAssertNil(feed.current.weather)
         let resetIndex = try XCTUnwrap(publications[replacementStart...].firstIndex { $0.weather == nil })
-        await fulfillment(of: [replacementReading], timeout: 5)
+        await fulfillment(of: [replacementReading], timeout: failureBound)
         let readingIndex = try XCTUnwrap(publications[replacementStart...].firstIndex { $0.weather == weather })
         XCTAssertLessThan(resetIndex, readingIndex)
         XCTAssertEqual(loads.all.last, paris)
@@ -198,7 +198,7 @@ final class ShellWeatherTests: XCTestCase {
         defer { feed.stop() }
         feed.setWeatherLocation(ShellWeatherLocation(place: .city("Toronto"), refresh: .zero))
         feed.setDemand(ShellDataKey.weather.bit, cadence: .of([(ShellDataKey.weather.bit, nil)]))
-        await fulfillment(of: [firstReading], timeout: 5)
+        await fulfillment(of: [firstReading], timeout: failureBound)
 
         let refreshStart = publications.count
         let staleReading = expectation(description: "Stale weather published")
@@ -208,7 +208,7 @@ final class ShellWeatherTests: XCTestCase {
             ShellDataKey.weather.bit | ShellDataKey.cpu.bit,
             cadence: .of([(ShellDataKey.weather.bit | ShellDataKey.cpu.bit, nil)])
         )
-        await fulfillment(of: [staleReading], timeout: 5)
+        await fulfillment(of: [staleReading], timeout: failureBound)
         let stale = try XCTUnwrap(publications[refreshStart...].first { $0.weather?.stale == true }?.weather)
         XCTAssertEqual(stale.temp, weather.temp)
         XCTAssertEqual(stale.place, "Toronto")
@@ -360,14 +360,15 @@ final class ShellDataFeedDemandTests: XCTestCase {
     }
 
     func testSystemDetailsAreSampledEverySecondOnlyWhileDemanded() async throws {
-        let feed = ShellDataFeed(deliver: { _ in })
+        let (changes, changed) = boundedChanges()
+        let feed = ShellDataFeed(deliver: { _ in changed.yield() })
         defer { feed.stop() }
         feed.start()
         XCTAssertNil(feed.current.system)
 
         feed.setDemand(ShellDataKey.system.bit, cadence: .of([(ShellDataKey.system.bit, 1)]))
         XCTAssertEqual(feed.interval, 1)
-        await until { feed.current.system != nil }
+        await changes.wait { feed.current.system != nil }
         let system = try XCTUnwrap(feed.current.system)
         XCTAssertGreaterThan(system.memoryUsed, 0)
         XCTAssertGreaterThan(system.memoryTotal, system.memoryUsed)
@@ -385,7 +386,7 @@ final class ShellDataFeedDemandTests: XCTestCase {
         XCTAssertEqual(feed.interval, 0)
     }
 
-    func testDiskAskedForDuringAGPUReadIsReadOnTheNextSample() async {
+    func testDiskAskedForDuringAGPUReadIsReadOnTheNextSample() async throws {
         let feed = ShellDataFeed(deliver: { _ in })
         defer { feed.stop() }
         feed.start()
@@ -396,9 +397,19 @@ final class ShellDataFeedDemandTests: XCTestCase {
         XCTAssertTrue(feed.slowSampling)
         let both = gpu | ShellDataKey.disk.bit
         feed.setDemand(both, cadence: .of([(both, 1)]))
-        await until { !feed.slowSampling }
+        try await slowSampleFinished()
         feed.sampleSystem()
-        await until { feed.diskBytes.map { $0.total != 2 } == true }
+        try await slowSampleFinished()
+        XCTAssertEqual(feed.diskBytes.map { $0.total != 2 }, true)
+    }
+
+    private func slowSampleFinished() async throws {
+        let (changes, changed) = boundedChanges()
+        var finished = changes.makeAsyncIterator()
+        ShellDataFeed.slowSampler.async {
+            DispatchQueue.main.async { changed.yield() }
+        }
+        try await finished.change()
     }
 }
 

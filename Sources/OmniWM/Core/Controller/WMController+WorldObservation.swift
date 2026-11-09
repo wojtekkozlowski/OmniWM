@@ -7,6 +7,7 @@ import OmniWMIPC
 
 extension WMController {
     func handleSessionStateChanged(surfaceScope: SessionSurfaceInvalidationScope) {
+        pruneEdgePictures()
         intentLedger.cancelConfirmedWorkerRaise(unlessFocused: workspaceManager.nativeManagedFocusToken)
         axEventHandler.recheckVisibilityAfterFocusLoss()
         if let source = columnModeToast.source,
@@ -18,7 +19,8 @@ extension WMController {
         case .full:
             surfaceReconciler.noteWorldChanged()
             windowSwitcherControllerStorage?.refreshWindows()
-        case .border:
+        case .border,
+             .layoutEdge:
             surfaceReconciler.noteBorderChanged()
         }
         let changeSet = focusNotificationDispatcher.notifyFocusChangesIfNeeded()

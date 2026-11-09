@@ -193,13 +193,21 @@ final class ResizeOverlayControllerTests: XCTestCase {
 
         // A spring's clock starts at the first display tick, so the motion shows from the second.
         let heldFrames = overlay.panels.mapValues(\.targetFrame)
-        handler.tickScrollAnimation(targetTime: CACurrentMediaTime() + 0.03, displayId: fixture.monitor.displayId)
-        handler.tickScrollAnimation(targetTime: CACurrentMediaTime() + 0.06, displayId: fixture.monitor.displayId)
+        let springs = try XCTUnwrap(fixture.controller.niriEngine?.columns(in: fixture.workspaceId))
+            .compactMap(\.widthAnimation)
+        let spring = try XCTUnwrap(springs.first)
+        // A spring's clock starts at the first display tick, so the motion shows from the second.
+        handler.tickScrollAnimation(targetTime: spring.startTime, displayId: fixture.monitor.displayId)
+        handler.tickScrollAnimation(
+            targetTime: spring.startTime + spring.duration / 2,
+            displayId: fixture.monitor.displayId
+        )
         XCTAssertNotEqual(overlay.panels.mapValues(\.targetFrame), heldFrames)
         XCTAssertFalse(overlay.panels.isEmpty)
         XCTAssertEqual(frameApplicationEvents(fixture).count, 0)
 
-        handler.tickScrollAnimation(targetTime: CACurrentMediaTime() + 5, displayId: fixture.monitor.displayId)
+        let settled = try XCTUnwrap(springs.map { ($0.startTime + $0.duration).nextUp }.max())
+        handler.tickScrollAnimation(targetTime: settled, displayId: fixture.monitor.displayId)
         XCTAssertGreaterThan(frameApplicationEvents(fixture).count, 0)
         XCTAssertTrue(frameApplicationEvents(fixture).contains { $0.contains(" event=outcome=") })
         XCTAssertFalse(overlay.isTracking(fixture.workspaceId))

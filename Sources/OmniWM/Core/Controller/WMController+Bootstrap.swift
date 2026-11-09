@@ -10,6 +10,9 @@ extension WMController {
         axManager.isWindowParked = { [workspaceManager] windowId in
             workspaceManager.entry(forWindowId: windowId)?.hiddenState != nil
         }
+        axManager.onParkFrameApplyFailed = { [weak self] result in
+            self?.layoutRefreshController.repairLayoutTransientPark(after: result)
+        }
         intentLedger.seqProvider = { [eventIntake] in eventIntake.lastSeq }
         intentLedger.deadlineWheel = deadlineWheel
         focusPolicyEngine.intentLedger = intentLedger
@@ -61,6 +64,7 @@ extension WMController {
         secureInputIndicator.openHotkeysSettings = { [weak self] in
             self?.statusBarController?.openSettings(section: .hotkeys)
         }
+        tabRailManager.ringOrderedAbove = { [weak self] in self?.surfaceReconciler.ringWindowId(orderedAbove: $0) }
         tabRailManager.onSelect = { [weak self] info, visualIndex, token in
             guard let self else { return }
             switch info.owner {
@@ -81,6 +85,9 @@ extension WMController {
     }
 
     func configureWorldCallbacks() {
+        workspaceManager.onHostedFamilyWorkspaceChanged = { [weak self] token, workspace in
+            self?.retargetHostedChildFocus(afterMoving: token, to: workspace)
+        }
         workspaceManager.onSessionStateChanged = { [weak self] surfaceScope in
             self?.handleSessionStateChanged(surfaceScope: surfaceScope)
         }
@@ -100,6 +107,7 @@ extension WMController {
             self?.windowActionHandlerStorage?.handleOverviewWindowRemoved(entry)
             self?.layoutRefreshController.workspaceSwipe.windowRemoved(entry.token)
             self?.layoutRefreshController.niriHandler.scrollOverlayWindowRemoved(entry.token)
+            self?.niriEdgePictures.remove(entry.token)
             PreviewCaptureCoordinator.shared.windowRemoved(entry.token)
         }
         workspaceManager.onDeferredWorkspaceMonitorMove = { [weak self] outcome in
@@ -133,6 +141,7 @@ extension WMController {
                     source: .focusPolicy
                 )
             )
+            self?.surfaceReconciler.reapplyParkingEdgeMasks()
         }
         MenuAnywhereController.shared.onMenuTrackingChanged = { [weak self] isTracking in
             guard let self else { return }

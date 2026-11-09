@@ -25,6 +25,26 @@ private struct RevealRim {
     var bottom: CGFloat = 0
 }
 
+extension ShellReveal {
+    func keyframed(at time: CFTimeInterval, _ shape: (CFTimeInterval) throws -> CGRect) rethrows -> CGRect {
+        let samples = self.samples
+        let elapsed = time - begin
+        guard let upper = samples.firstIndex(where: { $0.time >= elapsed }), upper > 0 else {
+            return try shape(time)
+        }
+        let from = try shape(begin + samples[upper - 1].time)
+        let to = try shape(begin + samples[upper].time)
+        let fraction = (elapsed - samples[upper - 1].time) / (samples[upper].time - samples[upper - 1].time)
+        func mix(_ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+            lower + (upper - lower) * fraction
+        }
+        return CGRect(
+            x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
+            width: mix(from.width, to.width), height: mix(from.height, to.height)
+        )
+    }
+}
+
 @MainActor
 extension ShellGlassSceneTests {
     private nonisolated static let card = CGRect(x: 80, y: 50, width: 160, height: 100)
@@ -38,7 +58,9 @@ extension ShellGlassSceneTests {
         return ShellLayerScene(container: layer, scale: 1, glassNativeEnabled: native)
     }
 
-    private func revealCommands(_ plan: ShellReveal?) -> [ShellLayerCommand] {
+    private func revealCommands(
+        _ plan: ShellReveal?, glassRecipe: String? = nil, glassPaint: ShellLayerPaint? = nil
+    ) -> [ShellLayerCommand] {
         var root = paint()
         root.reveal = ShellRevealRecipe("reveal:0.482:0.31")
         var shape = paint(radius: Self.cardRadius)
@@ -55,7 +77,9 @@ extension ShellGlassSceneTests {
             .insert(slot: 1, parent: 0, kind: .glass, after: -1),
             .glass(
                 slot: 1,
-                ShellGlassContent(kind: .glass, recipe: recipe, shape: 0, paint: paint(), params: .zero),
+                ShellGlassContent(
+                    kind: .glass, recipe: glassRecipe ?? recipe, shape: 0, paint: glassPaint ?? paint(), params: .zero
+                ),
                 animation: nil
             ),
             .frame(slot: 1, rect: Self.card, animation: nil),
@@ -87,21 +111,7 @@ extension ShellGlassSceneTests {
     }
 
     private nonisolated static func keyframed(_ plan: ShellReveal, at time: CFTimeInterval) throws -> CGRect {
-        let samples = plan.samples
-        let elapsed = time - plan.begin
-        guard let upper = samples.firstIndex(where: { $0.time >= elapsed }), upper > 0 else {
-            return try sampled(plan, at: time)
-        }
-        let from = try sampled(plan, at: plan.begin + samples[upper - 1].time)
-        let to = try sampled(plan, at: plan.begin + samples[upper].time)
-        let fraction = (elapsed - samples[upper - 1].time) / (samples[upper].time - samples[upper - 1].time)
-        func mix(_ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
-            lower + (upper - lower) * fraction
-        }
-        return CGRect(
-            x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
-            width: mix(from.width, to.width), height: mix(from.height, to.height)
-        )
+        try plan.keyframed(at: time) { try sampled(plan, at: $0) }
     }
 
     private nonisolated static func silhouette(
@@ -110,13 +120,14 @@ extension ShellGlassSceneTests {
         container: CALayer,
         at time: CFTimeInterval
     ) throws -> CGRect {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         body.sdfLayers.first?.isHidden = true
+        CATransaction.commit()
         let bytes = try renderer.render(paused: time)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         body.sdfLayers.first?.isHidden = false
-        container.speed = 1
-        container.timeOffset = 0
         CATransaction.commit()
         var minX = Int.max, minY = Int.max, maxX = Int.min, maxY = Int.min
         for row in 0 ..< 200 {
@@ -131,6 +142,8 @@ extension ShellGlassSceneTests {
         return CGRect(x: minX, y: minY, width: maxX + 1 - minX, height: maxY + 1 - minY)
     }
 
+    private nonisolated static let acceptedKeyframeGap = 2 * ShellOffscreenRenderer.pixel
+
     private nonisolated static func assertClose(
         _ actual: CGRect,
         _ expected: CGRect,
@@ -141,7 +154,7 @@ extension ShellGlassSceneTests {
             (actual.minX, expected.minX + rim.left), (actual.maxX, expected.maxX + rim.right),
             (actual.minY, expected.minY + rim.top), (actual.maxY, expected.maxY + rim.bottom)
         ] {
-            XCTAssertEqual(value, target, accuracy: 1, line: line)
+            XCTAssertEqual(value, target, accuracy: ShellOffscreenRenderer.pixel, line: line)
         }
     }
 
@@ -156,7 +169,7 @@ extension ShellGlassSceneTests {
             left: drawn.minX - card.minX, right: drawn.maxX - card.maxX,
             top: drawn.minY - card.minY, bottom: drawn.maxY - card.maxY
         )
-        XCTAssertTrue([rim.left, rim.right, rim.top, rim.bottom].allSatisfy { abs($0) <= 2 })
+        XCTAssertTrue([rim.left, rim.right, rim.top, rim.bottom].allSatisfy { abs($0) <= ShellOffscreenRenderer.pixel })
         return rim
     }
 
@@ -212,7 +225,7 @@ extension ShellGlassSceneTests {
             XCTAssertEqual(radii.last, Self.cardRadius)
             for (index, frame) in frames.enumerated() {
                 XCTAssertEqual(positions[index].pointValue, frame.rect.origin)
-                XCTAssertLessThanOrEqual(radii[index], min(frame.rect.width, frame.rect.height) / 2 + 1e-9)
+                XCTAssertLessThanOrEqual(radii[index], min(frame.rect.width, frame.rect.height) / 2)
             }
         }
         withExtendedLifetime(renderer) {}
@@ -245,7 +258,11 @@ extension ShellGlassSceneTests {
             let late = plan.begin + 0.130
             let stretched = try Self.silhouette(body, renderer, container: scene.container, at: late)
             Self.assertClose(stretched, try Self.keyframed(plan, at: late), rim: rim)
-            XCTAssertEqual(try Self.keyframed(plan, at: late).minX, try Self.sampled(plan, at: late).minX, accuracy: 2)
+            XCTAssertEqual(
+                try Self.keyframed(plan, at: late).minX,
+                try Self.sampled(plan, at: late).minX,
+                accuracy: Self.acceptedKeyframeGap
+            )
             XCTAssertLessThan(stretched.minX, Self.card.minX - 4)
         }
         withExtendedLifetime(renderer) {}
@@ -273,9 +290,9 @@ extension ShellGlassSceneTests {
             XCTAssertEqual(transforms.count, samples.count)
             for (index, sample) in samples.enumerated() {
                 let transform = transforms[index].caTransform3DValue
-                XCTAssertEqual(transform.m11, recipe.stop(at: sample.progress).scale, accuracy: 1e-9)
-                XCTAssertEqual(160 * transform.m11 + 50 * transform.m21 + transform.m41, 160, accuracy: 1e-6)
-                XCTAssertEqual(160 * transform.m12 + 50 * transform.m22 + transform.m42, 50, accuracy: 1e-6)
+                XCTAssertEqual(transform.m11, recipe.stop(at: sample.progress).scale)
+                XCTAssertEqual(160 * transform.m11 + 50 * transform.m21 + transform.m41, 160)
+                XCTAssertEqual(160 * transform.m12 + 50 * transform.m22 + transform.m42, 50)
                 if sample.progress <= 0.02 { XCTAssertEqual(opacities[index], 0) }
                 if sample.progress >= 0.0201 { XCTAssertEqual(opacities[index], 1) }
             }
@@ -319,15 +336,14 @@ extension ShellGlassSceneTests {
             XCTAssertFalse(position.isRemovedOnCompletion)
             let positions = try XCTUnwrap(position.values as? [NSValue])
             let start = try Self.sampled(plan, at: time).offsetBy(dx: -Self.card.minX, dy: -Self.card.minY)
-            XCTAssertEqual(positions.first?.pointValue.x ?? 0, start.minX, accuracy: 1e-9)
-            XCTAssertEqual(positions.first?.pointValue.y ?? 0, start.minY, accuracy: 1e-9)
+            XCTAssertEqual(positions.first?.pointValue.x ?? 0, start.minX, accuracy: .rounding(operations: 9, at: 320))
+            XCTAssertEqual(positions.first?.pointValue.y ?? 0, start.minY, accuracy: .rounding(operations: 9, at: 320))
             XCTAssertEqual(positions.last?.pointValue, CGPoint(x: 160, y: 50))
             let scales = try XCTUnwrap(Self.keyframes(content, ShellLayerScene.revealTransformKey).values as? [NSValue])
             let recipe = try XCTUnwrap(ShellMorphRecipe(ShellRevealTests.contentMorph))
             XCTAssertEqual(
                 scales.first?.caTransform3DValue.m11 ?? 0,
-                recipe.stop(at: plan.state(at: time).progress).scale,
-                accuracy: 1e-9
+                recipe.stop(at: plan.state(at: time).progress).scale
             )
             XCTAssertEqual(scales.last?.caTransform3DValue.m11, 0.05)
             let pending = try XCTUnwrap(retained.pending.first)
@@ -341,32 +357,55 @@ extension ShellGlassSceneTests {
     }
 
     func testReinsertionDuringACloseContinuesTheRenderedWidth() async throws {
+        let timelineOrigin: CFTimeInterval = 1
+        let openingBeforeClose: CFTimeInterval = 0.25
+        let closingBeforeReinsertion: CFTimeInterval = 0.1
         let scene = revealScene()
+        func advance(to time: CFTimeInterval) {
+            scene.clock = { time }
+            ShellLayerScene.engineQueue.sync {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                scene.container.speed = 0
+                scene.container.timeOffset = time
+                CATransaction.commit()
+            }
+        }
+        advance(to: timelineOrigin)
         let renderer = try ShellLayerScene.engineQueue.sync {
             try ShellOffscreenRenderer(root: scene.container, width: 320, height: 200)
         }
-        let plan = try opening()
-        await apply(revealCommands(plan), to: scene, animated: true)
-        let (retiring, rim) = try ShellLayerScene.engineQueue.sync {
+        let plan = try ShellReveal(begin: timelineOrigin, progress: 0, target: 1, spring: ShellRevealTests.drip())
+        let fixturePaint = paint(fill: Self.white, shadow: ShellLayerScene.clear)
+        await apply(
+            revealCommands(plan, glassRecipe: Self.flatFollow, glassPaint: fixturePaint), to: scene, animated: true
+        )
+        let retiring = try ShellLayerScene.engineQueue.sync {
             let body = try Self.native(scene.glassBodies[1])
-            return try (body, Self.rim(body, renderer, container: scene.container, at: plan.end + 0.1))
+            let settled = try Self.silhouette(body, renderer, container: scene.container, at: plan.end)
+            Self.assertClose(settled, Self.card)
+            return body
         }
-        let closing = plan.retargeted(at: plan.begin + 0.25, to: 0)
+        let closing = plan.retargeted(at: plan.begin + openingBeforeClose, to: 0)
+        advance(to: closing.commit)
         await apply([.reveal(slot: 0, token: 0, closing), .remove(slot: 0)], to: scene, animated: true)
-        let time = closing.begin + 0.1
+        let time = closing.begin + closingBeforeReinsertion
         let before = try ShellLayerScene.engineQueue.sync {
             try Self.silhouette(retiring, renderer, container: scene.container, at: time)
         }
-        Self.assertClose(before, try Self.keyframed(closing, at: time), rim: rim)
+        Self.assertClose(before, try Self.keyframed(closing, at: time))
         let reopened = closing.retargeted(at: time, to: 1)
-        await apply(revealCommands(reopened), to: scene, animated: true)
+        advance(to: reopened.commit)
+        await apply(
+            revealCommands(reopened, glassRecipe: Self.flatFollow, glassPaint: fixturePaint), to: scene, animated: true
+        )
         try ShellLayerScene.engineQueue.sync {
             XCTAssertTrue(scene.presence.retained.isEmpty)
             let body = try Self.native(scene.glassBodies[1])
             let after = try Self.silhouette(body, renderer, container: scene.container, at: time)
-            XCTAssertEqual(after.width, before.width, accuracy: 1)
-            XCTAssertEqual(after.minX, before.minX, accuracy: 1)
-            XCTAssertGreaterThan(before.width, 20)
+            XCTAssertEqual(after.width, before.width)
+            XCTAssertEqual(after.minX, before.minX)
+            XCTAssertGreaterThan(before.width, Self.card.width / 2)
         }
         withExtendedLifetime(renderer) {}
     }

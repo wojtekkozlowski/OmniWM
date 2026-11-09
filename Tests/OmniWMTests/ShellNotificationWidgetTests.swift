@@ -42,7 +42,13 @@ final class ShellNotificationWidgetTests: XCTestCase {
     ) {
         widget.set("notifications") {
             var value: [String: Any] = [
-                "state": state, "complete": complete, "items": items, "dispatched": dispatched, "kept": kept,
+                "state": state, "complete": complete, "membershipComplete": complete, "metadataComplete": complete,
+                "items": items.map { item in
+                    var fields = item
+                    fields["actionsSupported"] = (item["bundle"] as? String)
+                        .map(ShellNotificationsCommand.validBundle) ?? false
+                    return fields
+                }, "dispatched": dispatched, "kept": kept,
                 "apps": [["bundle": "com.example.fixture", "name": "Fixture App"]]
             ]
             if let action { value["action"] = action }
@@ -610,7 +616,7 @@ final class ShellNotificationWidgetTests: XCTestCase {
     private func assertButton(_ title: String, enabled: Bool, in widget: ShellRenderedWidget) throws {
         let target = try control(title, in: widget)
         let content = widget.surface.layout.core.content(of: target)
-        XCTAssertEqual(widget.surface.layout.core.paint(of: target).opacity, enabled ? 1 : 0.4, accuracy: 0.001, title)
+        XCTAssertEqual(widget.surface.layout.core.paint(of: target).opacity, enabled ? 1 : 0.4, title)
         XCTAssertEqual(content.hasHoverEffect, enabled, title)
         if !enabled {
             XCTAssertNotEqual(content.action & OMNI_ACTION_HANDLER, 0, title)

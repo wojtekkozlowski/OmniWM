@@ -10,7 +10,7 @@ extension MouseEventHandler {
     ) -> WindowToken? {
         guard let windowIdUnderPointer,
               let entry = controller?.workspaceManager.entry(forWindowId: windowIdUnderPointer),
-              entry.mode == .tiling
+              entry.mode == .tiling, entry.axRef != nil
         else { return nil }
         return entry.token
     }
@@ -56,36 +56,183 @@ extension MouseEventHandler {
         state.nativeCrossDisplayMove = .init(token: token, workspaceId: entry.workspaceId, startFrame: frame)
     }
 
-    func beginNativeTitleBarDragIfNeeded(button: MouseButton) {
-        if button == .left {
-            state.nativeCrossDisplayMove?.wasDragged = true
+    func confirmNativeMouseDrag(at location: CGPoint, button: MouseButton) {
+        guard button == .left else { return }
+        state.nativeCrossDisplayMove?.wasDragged = true
+        if let start = state.nativeResizeStart, !start.wasDragged,
+           abs(location.x - start.location.x) <= FrameTolerance.frameWrite,
+           abs(location.y - start.location.y) <= FrameTolerance.frameWrite
+        {
+            return
         }
+        state.nativeResizeStart?.wasDragged = true
+        let deferredToken = state.nativeResizeStart.flatMap { $0.hasDeferredFrameChange ? $0.token : nil }
+        beginNativeTitleBarDragIfNeeded(button: button)
+        handleDeferredNativeTitleBarFrameIfNeeded(for: deferredToken)
+    }
+
+    private func handleDeferredNativeTitleBarFrameIfNeeded(for token: WindowToken? = nil) {
+        let deferredToken = token ?? state.nativeResizeStart.flatMap { $0.hasDeferredFrameChange ? $0.token : nil }
+        guard let deferredToken,
+              let entry = controller?.workspaceManager.entry(for: deferredToken)
+        else { return }
+        if let drag = state.nativeTitleBarDrag {
+            guard drag.token == deferredToken, drag.phase == .dragging else { return }
+        } else {
+            guard state.awaitsNativeTitleBarDragTarget,
+                  state.nativeTitleBarDragFallbackToken == deferredToken
+            else { return }
+        }
+        _ = handleNativeTitleBarDragFrameChanged(for: entry)
+    }
+
+    func correctDeferredNativeResizeFrameIfNeeded(excluding token: WindowToken? = nil) {
+        guard let start = state.nativeResizeStart,
+              start.hasDeferredFrameChange,
+              start.token != token
+        else { return }
+        state.nativeResizeStart = nil
+        guard let controller,
+              controller.hasStartedServices,
+              let entry = controller.workspaceManager.entry(for: start.token),
+              entry.mode == .tiling,
+              entry.hiddenState == nil
+        else { return }
+        requestNativeTitleBarDragCorrection(for: entry)
+    }
+
+    func rejectNativeTitleBarDragTarget() {
+        let fallbackToken = state.nativeTitleBarDragFallbackToken
+        let releasedToken = state.nativeTitleBarDrag == nil && state.nativeTitleBarDragFallbackReleased
+            ? fallbackToken : nil
+        state.awaitsNativeTitleBarDragTarget = false
+        state.nativeTitleBarDragFallbackToken = nil
+        state.nativeTitleBarDragFallbackReleased = false
+        state.nativeCrossDisplayMove = nil
+        guard let releasedToken, let controller, controller.hasStartedServices,
+              let entry = controller.workspaceManager.entry(for: releasedToken),
+              entry.mode == .tiling, entry.hiddenState == nil
+        else {
+            correctDeferredNativeResizeFrameIfNeeded()
+            state.nativeResizeStart = nil
+            if let fallbackToken { recheckRetainedNativeResizeCorrection(for: fallbackToken) }
+            return
+        }
+        state.nativeResizeStart = nil
+        state.nativeTitleBarDrag = .init(token: releasedToken, phase: .awaitingFrameChange, targetWasRejected: true)
+        _ = handleNativeTitleBarDragFrameChanged(for: entry)
+    }
+
+    var nativeTitleBarDragBlocksOverview: Bool {
+        guard let drag = state.nativeTitleBarDrag else { return false }
+        guard drag.targetWasRejected, drag.phase == .awaitingFrameChange,
+              let controller,
+              controller.axManager.pendingFrameWrite(for: drag.token.windowId) == nil,
+              let entry = controller.workspaceManager.entry(for: drag.token),
+              let observedFrame = fastNativeWindowFrame(for: entry),
+              nativeWindowFrameMatchesManagedTarget(observedFrame, entry: entry)
+        else { return true }
+        return false
+    }
+
+    func retainNativeResizeCorrection(for token: WindowToken) {
+        guard let controller, controller.hasStartedServices,
+              let entry = controller.workspaceManager.entry(for: token),
+              entry.mode == .tiling, entry.hiddenState == nil, entry.axRef != nil
+        else { return }
+        if state.nativeResizeCorrectionsByWindowId[token.windowId]?.token != token {
+            state.nativeResizeCorrectionsByWindowId[token.windowId] = .init(token: token)
+        }
+    }
+
+    func handleRetainedNativeResizeCorrection(for entry: WindowState) -> Bool {
+        guard var correction = state.nativeResizeCorrectionsByWindowId[entry.windowId] else { return false }
+        guard correction.token == entry.token, let controller, controller.hasStartedServices,
+              entry.mode == .tiling, entry.hiddenState == nil, entry.axRef != nil
+        else {
+            state.nativeResizeCorrectionsByWindowId[entry.windowId] = nil
+            return false
+        }
+        if controller.axManager.pendingFrameWrite(for: entry.windowId) != nil {
+            correction.needsFrameWriteRecheck = true
+            state.nativeResizeCorrectionsByWindowId[entry.windowId] = correction
+            return true
+        }
+        correction.needsFrameWriteRecheck = false
+        if let observedFrame = fastNativeWindowFrame(for: entry) {
+            correction.issuedUnreadableCorrection = false
+            state.nativeResizeCorrectionsByWindowId[entry.windowId] = correction
+            if nativeWindowFrameMatchesManagedTarget(observedFrame, entry: entry) { return true }
+        } else {
+            guard !correction.issuedUnreadableCorrection else {
+                state.nativeResizeCorrectionsByWindowId[entry.windowId] = correction
+                controller.axManager.invalidateAppliedFrame(for: entry.windowId)
+                return true
+            }
+            correction.issuedUnreadableCorrection = true
+            state.nativeResizeCorrectionsByWindowId[entry.windowId] = correction
+        }
+        requestNativeTitleBarDragCorrection(for: entry)
+        return true
+    }
+
+    func beginNativeTitleBarDragIfNeeded(button: MouseButton) {
         guard button == .left,
               var drag = state.nativeTitleBarDrag,
               drag.phase == .armed,
               let controller,
               controller.workspaceManager.entry(for: drag.token)?.mode == .tiling
         else { return }
+        state.nativeResizeCorrectionsByWindowId[drag.token.windowId] = nil
+        let hadUnsettledFrameWrite = controller.axManager.isAwaitingFrameWrite(drag.token.windowId)
+            || controller.axManager.hasInFlightFrameWrite(for: drag.token)
+        let startFrame = state.nativeResizeStart.flatMap { $0.token == drag.token ? $0.frame : nil }
+        let pendingFrameChangesSize = startFrame.map {
+            controller.axManager.hasPendingFrameSizeChange(for: drag.token.windowId, comparedTo: $0.size)
+        } ?? true
+        state.nativeResizeStart = nil
         drag.phase = .dragging
-        drag.adoptionStartFrame = controller.axManager.isAwaitingFrameWrite(drag.token.windowId)
-            ? nil
-            : controller.axManager.lastAppliedFrame(for: drag.token.windowId)
+        drag.adoptionStartFrame = hadUnsettledFrameWrite ? nil : startFrame
         state.nativeTitleBarDrag = drag
         controller.axManager.beginNativeTitleBarDrag(for: drag.token)
+
+        guard hadUnsettledFrameWrite,
+              controller.settings.gestures.adoptNativeResize,
+              !pendingFrameChangesSize,
+              let startFrame,
+              let entry = controller.workspaceManager.entry(for: drag.token),
+              !controller.axManager.hasInFlightFrameWrite(for: drag.token),
+              !controller.axManager.isAwaitingFrameWrite(entry.windowId),
+              controller.axManager.lastAppliedFrame(for: entry.windowId)?.approximatelyEqual(
+                  to: startFrame, tolerance: FrameTolerance.frameWrite
+              ) == true,
+              var currentDrag = state.nativeTitleBarDrag,
+              currentDrag.token == drag.token,
+              currentDrag.phase == .dragging
+        else { return }
+        currentDrag.adoptionStartFrame = startFrame
+        state.nativeTitleBarDrag = currentDrag
     }
 
-    func finishNativeTitleBarDragIfNeeded(button: MouseButton) {
-        guard button == .left else { return }
+    private func prepareNativeTitleBarDragForSettlement(button: MouseButton) -> MouseInputState.NativeTitleBarDrag? {
+        if state.moveTap != nil, state.nativeTitleBarDrag == nil, state.nativeResizeStart?.wasDragged != true {
+            correctDeferredNativeResizeFrameIfNeeded()
+        }
         markNativeTitleBarDragFallbackReleased(button: button)
         if state.nativeTitleBarDrag == nil,
            state.nativeTitleBarDragFallbackReleased
         {
-            return
+            handleDeferredNativeTitleBarFrameIfNeeded()
+            return nil
         }
         state.awaitsNativeTitleBarDragTarget = false
         state.nativeTitleBarDragFallbackToken = nil
         state.nativeTitleBarDragFallbackReleased = false
-        guard var drag = state.nativeTitleBarDrag else { return }
+        return state.nativeTitleBarDrag
+    }
+
+    func finishNativeTitleBarDragIfNeeded(button: MouseButton) {
+        guard button == .left, var drag = prepareNativeTitleBarDragForSettlement(button: button) else { return }
         switch drag.phase {
         case .armed,
              .dragging:
@@ -227,7 +374,8 @@ extension MouseEventHandler {
            !drag.pendingExcludedCorrection,
            controller.axManager.pendingFrameWrite(for: entry.windowId) == nil,
            let lastAppliedFrame = controller.axManager.lastAppliedFrame(for: entry.windowId),
-           let observedFrame = nativeWindowFrameProvider(entry.axRef),
+           let axRef = entry.axRef,
+           let observedFrame = nativeWindowFrameProvider(axRef),
            observedFrame.approximatelyEqual(
                to: lastAppliedFrame,
                tolerance: FrameTolerance.frameWrite
@@ -259,6 +407,8 @@ extension MouseEventHandler {
     }
 
     func discardNativeTitleBarDragState() {
+        correctDeferredNativeResizeFrameIfNeeded()
+        state.nativeResizeStart = nil
         state.nativeCrossDisplayMove = nil
         state.awaitsNativeTitleBarDragTarget = false
         state.nativeTitleBarDragFallbackToken = nil
@@ -288,9 +438,13 @@ extension MouseEventHandler {
     func tracksNativeTitleBarDrag(windowId: Int) -> Bool {
         state.nativeTitleBarDrag?.token.windowId == windowId
             || state.nativeTitleBarDragFallbackToken?.windowId == windowId
+            || state.nativeResizeCorrectionsByWindowId[windowId] != nil
     }
 
     func discardNativeTitleBarDrag(for token: WindowToken) {
+        if state.nativeResizeCorrectionsByWindowId[token.windowId]?.token == token {
+            state.nativeResizeCorrectionsByWindowId[token.windowId] = nil
+        }
         guard state.nativeTitleBarDrag?.token == token
             || state.nativeTitleBarDragFallbackToken == token
             || state.nativeCrossDisplayMove?.token == token
@@ -315,7 +469,7 @@ extension MouseEventHandler {
               state.nativeTitleBarDrag == nil,
               state.awaitsNativeTitleBarDragTarget,
               state.nativeTitleBarDragFallbackToken != nil,
-              state.moveTap == nil
+              state.moveTap == nil || state.nativeResizeStart?.wasDragged == true
         else { return }
         state.nativeTitleBarDragFallbackReleased = true
     }

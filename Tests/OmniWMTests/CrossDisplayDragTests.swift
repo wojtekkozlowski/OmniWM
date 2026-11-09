@@ -132,7 +132,7 @@ final class CrossDisplayDragTests: XCTestCase {
             XCTAssertEqual(fixture.manager.workspace(for: moved), fixture.target)
             let movedFrame = try XCTUnwrap(fixture.frame(moved))
             let targetFrame = try XCTUnwrap(fixture.frame(target))
-            XCTAssertEqual(movedFrame.midX, targetFrame.midX, accuracy: 0.5)
+            XCTAssertEqual(movedFrame.midX, targetFrame.midX)
             XCTAssertEqual(movedFrame.midY > targetFrame.midY, direction == .up)
         }
     }
@@ -281,7 +281,7 @@ final class CrossDisplayDragTests: XCTestCase {
         for resident in [first, second] {
             XCTAssertGreaterThan(movedFrame.minY, try XCTUnwrap(fixture.frame(resident)).maxY - 1)
         }
-        XCTAssertEqual(movedFrame.width, workingFrame.width, accuracy: 1)
+        XCTAssertEqual(movedFrame.width, workingFrame.width)
     }
 
     func testDwindleDividerInsertsBetweenTheTargetSubtrees() throws {
@@ -311,12 +311,12 @@ final class CrossDisplayDragTests: XCTestCase {
             XCTAssertEqual(fixture.manager.workspace(for: moved), fixture.target, "\(sourceLayout)")
             XCTAssertEqual(fixture.frame(left), leftFrame, "\(sourceLayout)")
             XCTAssertGreaterThan(movedFrame.minX, leftFrame.maxX, "\(sourceLayout)")
-            XCTAssertEqual(movedFrame.minY, right.minY, accuracy: 1, "\(sourceLayout)")
-            XCTAssertEqual(movedFrame.height, right.height, accuracy: 1, "\(sourceLayout)")
+            XCTAssertEqual(movedFrame.minY, right.minY, "\(sourceLayout)")
+            XCTAssertEqual(movedFrame.height, right.height, "\(sourceLayout)")
             for (token, before) in zip(stacked, stackedFrames) {
                 let frame = try XCTUnwrap(fixture.frame(token))
                 XCTAssertGreaterThan(frame.minX, movedFrame.maxX, "\(sourceLayout)")
-                XCTAssertEqual(frame.height, before.height, accuracy: 1, "\(sourceLayout)")
+                XCTAssertEqual(frame.height, before.height, "\(sourceLayout)")
             }
         }
     }
@@ -430,7 +430,7 @@ final class CrossDisplayDragTests: XCTestCase {
             )
             let node = try XCTUnwrap(fixture.niriNode(moved))
             let workArea = fixture.controller.insetWorkingFrame(for: fixture.monitors[1])
-            XCTAssertEqual(node.constraints.minSize.width, workArea.width, accuracy: 1)
+            XCTAssertEqual(node.constraints.minSize.width, workArea.width)
             XCTAssertEqual(node.constraints.minSize.height, 200)
             XCTAssertNil(fixture.dwindle.tile(containing: moved, in: fixture.source))
         }
@@ -602,7 +602,7 @@ final class CrossDisplayDragTests: XCTestCase {
         XCTAssertTrue(column.isTabbed)
         XCTAssertEqual(column.activeWindow?.token, second)
         let workArea = fixture.controller.insetWorkingFrame(for: fixture.monitors[1])
-        XCTAssertEqual(try XCTUnwrap(fixture.niriNode(first)).constraints.minSize.width, workArea.width, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(fixture.niriNode(first)).constraints.minSize.width, workArea.width)
         XCTAssertEqual(try XCTUnwrap(fixture.niriNode(first)).constraints.minSize.height, 100)
         XCTAssertNil(fixture.dwindle.tile(containing: first, in: fixture.source))
         for token in [first, second, third] {
@@ -851,9 +851,10 @@ final class CrossDisplayDragTests: XCTestCase {
                 fixture.manager.setHiddenState(hidden, for: moved)
                 fixture.controller.axManager.markWindowInactive(moved.windowId)
                 let entry = try XCTUnwrap(fixture.manager.entry(for: moved))
+                let reference = try XCTUnwrap(entry.axRef)
                 let parked = start.offsetBy(dx: fixture.monitors[0].frame.maxX - 1 - start.minX, dy: 0)
                 let request = try XCTUnwrap(fixture.controller.axManager.prepareParkFrameApplications([
-                    .init(pid: moved.pid, window: entry.axRef, frame: parked)
+                    .init(pid: moved.pid, window: reference, frame: parked)
                 ]).first)
                 XCTAssertTrue(fixture.controller.axManager.processParkFrameApplyResults([
                     WindowAdmissionTestSupport.successfulFrameResult(request: request)
@@ -1031,6 +1032,7 @@ final class CrossDisplayDragTests: XCTestCase {
                     let resident = addWindow(2, to: fixture.target, fixture)
                     let start = try beginNativeDrag(moved, fixture)
                     let entry = try XCTUnwrap(fixture.manager.entry(for: moved))
+                    let reference = try XCTUnwrap(entry.axRef)
                     let refresh = fixture.controller.layoutRefreshController
                     refresh.layoutState.activeRefresh = .init(
                         kind: .immediateRelayout, reason: .layoutCommand, affectedWorkspaceIds: [fixture.source]
@@ -1038,7 +1040,7 @@ final class CrossDisplayDragTests: XCTestCase {
                     defer { refresh.resetState() }
                     if excluded {
                         fixture.controller.axManager.applyFramesParallel([.init(
-                            pid: moved.pid, window: entry.axRef, frame: start.offsetBy(dx: 30, dy: 0)
+                            pid: moved.pid, window: reference, frame: start.offsetBy(dx: 30, dy: 0)
                         )])
                     }
                     XCTAssertNil(fixture.controller.axManager.pendingFrameWrite(for: moved.windowId))
@@ -1085,6 +1087,7 @@ final class CrossDisplayDragTests: XCTestCase {
                     let start = try beginNativeDrag(moved, fixture)
                     let point = try XCTUnwrap(fixture.frame(resident)).center
                     let entry = try XCTUnwrap(fixture.manager.entry(for: moved))
+                    let reference = try XCTUnwrap(entry.axRef)
                     if delayed {
                         fixture.handler.dispatchMouseUp(at: point)
                         XCTAssertEqual(fixture.handler.state.nativeTitleBarDrag?.phase, .awaitingFrameChange)
@@ -1092,7 +1095,7 @@ final class CrossDisplayDragTests: XCTestCase {
                     let managedFrame = start.offsetBy(dx: 30, dy: 0)
                     if pending {
                         XCTAssertNotNil(fixture.controller.axManager.stageFrameWrite(for: .init(
-                            pid: moved.pid, window: entry.axRef, frame: managedFrame
+                            pid: moved.pid, window: reference, frame: managedFrame
                         )))
                     } else {
                         fixture.controller.axManager.confirmFrameWrite(for: moved.windowId, frame: managedFrame)

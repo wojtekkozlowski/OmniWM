@@ -93,8 +93,8 @@ final class ShellHiddenBarMenuTests: XCTestCase {
     }
 
     func testChildMenuKeepsParentRegisteredAndRejectsOldPageActions() async throws {
-        executionTimeAllowance = 60
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("menu panels need a screen") }
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("menu panels need a screen") }
         let resources = ShellResources(motion: MotionPolicy(animationsEnabled: false))
         let widget = try ShellRenderedWidget(name: "icons", source: """
         function render(ctx) return ui.row{} end
@@ -107,6 +107,7 @@ final class ShellHiddenBarMenuTests: XCTestCase {
         let icon = CGRect(x: parent.panel.frame.minX + 12, y: parent.panel.frame.minY + 5, width: 20, height: 20)
         var selected: [String] = []
         var failures = 0
+        let (changes, changed) = boundedChanges()
         let menu = ShellHiddenBarMenu(
             page: HiddenBarMenuPage(title: nil, rows: [row("first")], backID: nil),
             anchor: ShellAnchor(frame: icon, level: parent.panel.level, container: parent.panel.frame),
@@ -117,16 +118,20 @@ final class ShellHiddenBarMenuTests: XCTestCase {
             source: try source(),
             directories: [],
             onSelect: { selected.append($0) },
-            onFailure: { failures += 1 }
+            onFailure: {
+                failures += 1
+                changed.yield()
+            }
         )
         defer { menu.close() }
-        await until { menu.popout.panel.isVisible || failures > 0 }
+        menu.popout.surface.onMove = { changed.yield() }
+        await changes.wait { menu.popout.panel.isVisible || failures > 0 }
         XCTAssertEqual(failures, 0)
         guard menu.popout.panel.isVisible else { return XCTFail("The child menu did not become visible") }
         XCTAssertTrue(OwnedWindowRegistry.shared.contains(window: parent.panel))
         XCTAssertTrue(OwnedWindowRegistry.shared.contains(window: menu.popout.panel))
-        XCTAssertEqual(menu.popout.panel.frame.midX, icon.midX, accuracy: 0.5)
-        XCTAssertEqual(menu.popout.panel.frame.maxY, icon.minY - 4, accuracy: 0.5)
+        XCTAssertEqual(menu.popout.panel.frame.midX, icon.midX)
+        XCTAssertEqual(menu.popout.panel.frame.maxY, icon.minY - 4)
         let childPoint = CGPoint(x: menu.popout.panel.frame.midX, y: menu.popout.panel.frame.midY)
         XCTAssertTrue(parent.contains(screenPoint: childPoint, in: menu.popout.panel))
         XCTAssertTrue(menu.popout.surface.handleKey(UInt16(kVK_DownArrow), shift: false))
@@ -136,7 +141,7 @@ final class ShellHiddenBarMenuTests: XCTestCase {
         menu.popout.surface.press(at: CGPoint(x: 40, y: 18))
         menu.popout.surface.release(at: CGPoint(x: 40, y: 18))
         XCTAssertEqual(selected, ["first"])
-        await until { menu.popout.surface.size.height >= 90 || failures > 0 }
+        await changes.wait { menu.popout.surface.size.height >= 90 || failures > 0 }
         XCTAssertEqual(failures, 0)
         guard menu.popout.surface.size.height >= 90 else { return XCTFail("The next menu page did not render") }
         menu.popout.surface.press(at: CGPoint(x: 40, y: 18))
@@ -151,12 +156,13 @@ final class ShellHiddenBarMenuTests: XCTestCase {
     }
 
     func testFailedScriptClosesOnlyItsChildPresentation() async throws {
-        executionTimeAllowance = 60
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("menu panels need a screen") }
+        executionTimeAllowance = failureBound
+        guard let screen = NSScreen.screens.first else { throw MissingTestPrerequisite("menu panels need a screen") }
         let resources = ShellResources(motion: MotionPolicy(animationsEnabled: false))
         let parent = makeParent(screen: screen, resources: resources)
         defer { parent.close(animated: false) }
         var failures = 0
+        let (changes, changed) = boundedChanges()
         let menu = ShellHiddenBarMenu(
             page: HiddenBarMenuPage(title: nil, rows: [], backID: nil),
             anchor: ShellAnchor(frame: screen.visibleFrame, level: .popUpMenu),
@@ -167,10 +173,13 @@ final class ShellHiddenBarMenuTests: XCTestCase {
             source: ShellWidgetSource(chunk: "=invalid", main: "not valid Luau", modules: []),
             directories: [],
             onSelect: { _ in XCTFail("failed script selected an action") },
-            onFailure: { failures += 1 }
+            onFailure: {
+                failures += 1
+                changed.yield()
+            }
         )
         defer { menu.close() }
-        await until { failures > 0 }
+        await changes.wait { failures > 0 }
         XCTAssertEqual(failures, 1)
         XCTAssertFalse(menu.popout.panel.isVisible)
         menu.update(page: HiddenBarMenuPage(title: nil, rows: [row("closed")], backID: nil))

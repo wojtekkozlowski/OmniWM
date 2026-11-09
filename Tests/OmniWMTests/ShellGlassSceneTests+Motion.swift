@@ -115,7 +115,8 @@ extension ShellGlassSceneTests {
             scene.flushGlass(animated: true)
             let key = ShellGlassBody.Channel.x.key
             let retarget = try XCTUnwrap(element.animation(forKey: key) as? CASpringAnimation)
-            XCTAssertEqual(try XCTUnwrap(retarget.fromValue as? NSNumber).doubleValue, presented.x, accuracy: 0.05)
+            let from = try XCTUnwrap(retarget.fromValue as? NSNumber).doubleValue
+            XCTAssertEqual(16 + 24 * Double(Float((from - 16) / 24)), Double(presented.x))
             XCTAssertEqual((retarget.toValue as? NSNumber)?.doubleValue, 8)
             XCTAssertNotEqual(retarget.initialVelocity, 0)
             CATransaction.commit()
@@ -177,21 +178,30 @@ extension ShellGlassSceneTests {
                 $0(elapsed, -100, 0, spring)
             }
             let (position, velocity) = (120 + state[0], state[1])
+            let acceleration = spring.stiffness * state[0] + spring.damping * velocity
             let before = try edge(begin + elapsed)
             Self.move(scene, [1: rect.offsetBy(dx: 20, dy: 0)], [1: Self.calm])
             let layers = body.lockstepLayers(1)
             let begins = try Self.assertSprings(layers, .x, like: Self.calm)
             XCTAssertEqual(begins.count, 1)
-            XCTAssertEqual(begins.first ?? 0, begin + elapsed, accuracy: 1e-9)
+            XCTAssertEqual(begins.first ?? 0, begin + elapsed)
             let retargets = layers
                 .compactMap { $0.animation(forKey: ShellGlassBody.Channel.x.key) as? CASpringAnimation }
             XCTAssertEqual(Set(retargets.map(\.initialVelocity)).count, 1)
             for retarget in retargets {
                 let from = try XCTUnwrap(retarget.fromValue as? NSNumber).doubleValue
-                XCTAssertEqual(from, position, accuracy: 1e-6)
-                XCTAssertEqual(retarget.initialVelocity * (40 - from), velocity, accuracy: 0.5)
+                XCTAssertEqual(
+                    from,
+                    position,
+                    accuracy: abs(velocity) * (begin + elapsed).ulp + Double.rounding(operations: 14, at: 120)
+                )
+                XCTAssertEqual(
+                    retarget.initialVelocity * (40 - from),
+                    velocity,
+                    accuracy: abs(acceleration) * (begin + elapsed).ulp + Double.rounding(operations: 12, at: velocity)
+                )
             }
-            XCTAssertEqual(try edge(begin + elapsed), before, accuracy: 0.5)
+            XCTAssertEqual(try edge(begin + elapsed), before)
             let offset = try edge(begin + 10) - 40
             let step = 1.0 / 60
             let carried = 40 + offset + ShellSpringDynamics.position(
@@ -201,7 +211,7 @@ extension ShellGlassSceneTests {
                 at: step, displacement: position - 40, initialVelocity: 0, spring: spring
             )
             let drawn = try edge(begin + elapsed + step)
-            XCTAssertEqual(drawn, carried, accuracy: 1)
+            XCTAssertEqual(drawn, carried, accuracy: ShellOffscreenRenderer.pixel)
             XCTAssertGreaterThan(abs(drawn - restarted), 2)
         }
     }

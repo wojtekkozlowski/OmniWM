@@ -37,10 +37,10 @@ final class ShellVitreusWindowStickTests: XCTestCase {
 
     func assertFlush(_ rect: CGRect, side: String) {
         switch side {
-        case "left": XCTAssertEqual(rect.minX, 0, accuracy: 0.001)
-        case "right": XCTAssertEqual(rect.maxX, 1920, accuracy: 0.001)
-        case "top": XCTAssertEqual(rect.minY, 32, accuracy: 0.001)
-        default: XCTAssertEqual(rect.maxY, 1080, accuracy: 0.001)
+        case "left": XCTAssertEqual(rect.minX, 0)
+        case "right": XCTAssertEqual(rect.maxX, 1920, accuracy: .floatRounding(operations: 2, at: 1920))
+        case "top": XCTAssertEqual(rect.minY, 32)
+        default: XCTAssertEqual(rect.maxY, 1080, accuracy: .floatRounding(operations: 2, at: 1080))
         }
     }
 
@@ -130,7 +130,7 @@ final class ShellVitreusWindowStickTests: XCTestCase {
             XCTAssertNotEqual(fixture.widget.surface.manipulation?.preview, previous)
             XCTAssertEqual(fixture.widget.output(), output)
             let lip = try rendered(fixture, key("calendar", side, "lip"))
-            XCTAssertEqual(side == "left" || side == "right" ? lip.height : lip.width, 0, accuracy: 0.001)
+            XCTAssertEqual(side == "left" || side == "right" ? lip.height : lip.width, 0)
             windows.drop(fixture, at: pointer)
             for (other, _) in sides { XCTAssertFalse(windows.has(fixture, key("calendar", other, "lip"))) }
         }
@@ -185,11 +185,21 @@ extension ShellVitreusWindowStickTests {
         ])
     }
 
-    func testHeldWindowAndTwoStuckWindowsKeepFifteenTargetsAndStayUnderShapeAndRenderBudgets() throws {
+    func testHeldAndStuckWindowsKeepAllTargetsAndGlassShapes() throws {
+        try checkHeldAndStuckWindows(renderBudget: ShellRenderTestBudget.unlimited)
+    }
+
+    #if OMNIWM_LIVE_CHECKS
+        func testRenderSpeedHeldAndStuckWindowsStayWithinProductionBudget() throws {
+            try checkHeldAndStuckWindows(renderBudget: ShellWidgetPackage.renderBudget)
+        }
+    #endif
+
+    private func checkHeldAndStuckWindows(renderBudget: UInt64) throws {
         let widget = try windows.docks.island([
             "pins": .strings([ShellVitreusDockTests.safari]),
             "addons": .strings(["notes"])
-        ])
+        ], renderBudget: ShellRenderTestBudget.unlimited)
         let fixture = Fixture(
             widget: widget,
             monitor: VitreusFixture.monitor(),
@@ -198,22 +208,40 @@ extension ShellVitreusWindowStickTests {
         )
         windows.seed(widget)
         windows.show(fixture)
-        _ = try stuck(fixture, id: "calendar", side: "left")
-        _ = try stuck(fixture, id: "controls", side: "right")
-        _ = try stuck(fixture, id: "player", side: "bottom")
+        let heldWindow = "calendar"
+        let restingWindows = [(id: "controls", side: "right"), (id: "player", side: "bottom")]
+        _ = try stuck(fixture, id: heldWindow, side: "left")
+        for window in restingWindows {
+            _ = try stuck(fixture, id: window.id, side: window.side)
+        }
         windows.trigger(fixture, "desk-open")
         try windows.invoke(fixture, "addon-pin-notes")
         windows.shelfOpen = true
         windows.show(fixture)
-        let pointer = try windows.grab(fixture, id: "calendar", to: CGPoint(x: 130, y: 300))
-        XCTAssertEqual(widget.surface.manipulationTargets.count, 15)
+        let pointer = try windows.grab(fixture, id: heldWindow, to: CGPoint(x: 130, y: 300))
+        let expectedTargets = ShellVitreusWindowShelfTests.shelfAndWindowTargetKeys
+        XCTAssertEqual(widget.surface.manipulationTargets.count, expectedTargets.count)
         let layout = widget.surface.layout
+        XCTAssertEqual(Set(widget.surface.manipulationTargets.keys.map { layout.core.key(of: $0) }), expectedTargets)
         let elements = layout.core.elements { _ in true }
         let counts = elements.filter { layout.core.kind(of: $0) == .glass }.map { body in
             elements.count { layout.core.parent(of: $0) == body }
         }
-        XCTAssertEqual(counts.max(), 37)
-        XCTAssertTrue(counts.allSatisfy { $0 <= 64 })
+        let heldPieces = [
+            "lip", "bulge", "ripple-break-top", "ripple-break-bottom", "stray",
+            "ripple-return-top", "ripple-return-bottom"
+        ]
+        let expectedShapeNames = ["shell", "window-shelf-glass", "drawer"]
+            + restingWindows.map { "drawer-" + $0.id }
+            + sides.flatMap { side, _ in heldPieces.map { key(heldWindow, side, $0) } }
+            + restingWindows.flatMap { window in ["lip", "bulge"].map { key(window.id, window.side, $0) } }
+        let body = try VitreusFixture.element(widget, key: "bar")
+        XCTAssertEqual(counts.max(), expectedShapeNames.count)
+        XCTAssertEqual(
+            Set(elements.filter { layout.core.parent(of: $0) == body }.map { layout.core.key(of: $0) }),
+            Set(expectedShapeNames.map { VitreusFixture.key($0) })
+        )
+        XCTAssertTrue(counts.allSatisfy { $0 <= Int(OMNI_GLASS_SHAPE_LIMIT) })
         XCTAssertFalse(widget.surface.islandRegions().contains { $0.contains(CGPoint(x: 10, y: 900)) })
         var stats = omni_render_stats()
         var error = [CChar](repeating: 0, count: 256)
@@ -221,7 +249,7 @@ extension ShellVitreusWindowStickTests {
             omni_instance_render(
                 widget.instance,
                 OMNI_VIEW_BAR,
-                ShellWidgetPackage.renderBudget,
+                renderBudget,
                 &stats,
                 &error,
                 error.count
