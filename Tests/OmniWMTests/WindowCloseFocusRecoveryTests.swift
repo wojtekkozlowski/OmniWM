@@ -77,6 +77,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         let leftNode: NiriWindow
         let closingNode: NiriWindow
         let rightNode: NiriWindow
+        let closingAppKitFrame: CGRect
         let closingMetadata: ManagedReplacementMetadata
     }
 
@@ -90,7 +91,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
                 Self.stop(fixture)
             }
             controller.settings.borders.enabled = true
-            let frame = try XCTUnwrap(fixture.closingMetadata.frame)
+            let frame = fixture.closingAppKitFrame
             controller.axManager.confirmFrameWrite(for: fixture.closingToken.windowId, frame: frame)
             controller.surfaceReconciler.cleanup()
             let world = WorldView(controller: controller, liveBoundsProvider: { _ in nil })
@@ -124,6 +125,55 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
             XCTAssertTrue(fixture.engine.findNode(for: fixture.closingToken, in: fixture.localWorkspaceId)
                 === fixture.closingNode)
             XCTAssertEqual(controller.axManager.lastAppliedFrame(for: fixture.closingToken.windowId), frame)
+        }
+    }
+
+    func testClosingANiriTileReturnsFocusToThePreviousFloatingWindow() async throws {
+        let fullscreen = WindowToken(pid: 952_011, windowId: 952_111)
+        let floating = WindowToken(pid: 952_012, windowId: 952_112)
+        let closing = WindowToken(pid: 952_013, windowId: 952_113)
+        let cases = [
+            (history: [fullscreen, floating, closing], minimizeFloating: false, expected: floating),
+            ([floating, fullscreen, closing], false, fullscreen),
+            ([fullscreen, floating, closing], true, fullscreen)
+        ]
+        for (history, minimizeFloating, expected) in cases {
+            var focusedWindows: [WindowToken] = []
+            let controller = WindowAdmissionTestSupport.controller(windowFocusOperations: WindowFocusOperations(
+                activateApp: { _ in },
+                focusSpecificWindow: { pid, id, _ in
+                    focusedWindows.append(WindowToken(pid: pid, windowId: Int(id)))
+                },
+                raiseWindow: { _ in }
+            ))
+            let manager = controller.workspaceManager
+            let workspace = try XCTUnwrap(manager.workspaceId(for: "1", createIfMissing: true))
+            _ = manager.focusWorkspace(named: "1")
+            controller.niriLayoutHandler.enableNiriLayout()
+            await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+            let engine = try XCTUnwrap(controller.niriEngine)
+            for token in history {
+                manager.addWindow(
+                    WindowAdmissionTestSupport.axRef(for: token), pid: token.pid, windowId: token.windowId,
+                    to: workspace, mode: token == floating ? .floating : .tiling
+                )
+                manager.setManagedFocus(token, in: workspace)
+            }
+            let fullscreenNode = engine.addWindow(token: fullscreen, to: workspace, afterSelection: nil)
+            fullscreenNode.sizingMode = .fullscreen
+            let closingNode = engine.addWindow(token: closing, to: workspace, afterSelection: fullscreenNode.id)
+            manager.commitWorkspaceSelection(nodeId: closingNode.id, focusedToken: nil, in: workspace)
+            if minimizeFloating { manager.setWindowMinimized(true, token: floating) }
+
+            controller.axEventHandler.handleWindowDestroyed(
+                windowId: UInt32(closing.windowId), pidHint: closing.pid, evidence: .windowClosed, windowInfo: nil
+            )
+            await controller.axEventHandler.awaitPendingManagedReplacementBursts(for: [closing.pid])
+            await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+
+            XCTAssertNil(manager.entry(for: closing))
+            XCTAssertEqual(manager.niriViewportState(for: workspace).selectedNodeId, fullscreenNode.id)
+            XCTAssertEqual(focusedWindows, [expected])
         }
     }
 
@@ -188,7 +238,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
             Self.stop(fixture)
         }
         controller.settings.borders.enabled = true
-        let frame = try XCTUnwrap(fixture.closingMetadata.frame)
+        let frame = fixture.closingAppKitFrame
         controller.axManager.confirmFrameWrite(for: fixture.closingToken.windowId, frame: frame)
         let world = WorldView(controller: controller, liveBoundsProvider: { _ in frame })
         let previous = try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world))
@@ -371,7 +421,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
 
             gate.resume(WindowServerInfo(
                 id: windowId, pid: fixture.pid, level: 0,
-                frame: CGRect(x: 700, y: 0, width: 700, height: 800)
+                frame: ScreenCoordinateSpace.toWindowServer(rect: fixture.closingAppKitFrame)
             ))
             await queryTask.value
             controller.eventIntake.drainNow()
@@ -691,6 +741,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
         let closingToken = WindowToken(pid: pid, windowId: 951_102)
         let rightToken = WindowToken(pid: pid, windowId: 951_103)
         let remoteToken = WindowToken(pid: pid, windowId: 951_104)
+        let closingAppKitFrame = CGRect(x: 700, y: 0, width: 700, height: 800)
         let closingMetadata = ManagedReplacementMetadata(
             bundleId: "com.omniwm.tests.close-focus",
             workspaceId: localWorkspaceId,
@@ -700,7 +751,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
             title: "closing",
             windowLevel: 0,
             parentWindowId: nil,
-            frame: CGRect(x: 700, y: 0, width: 700, height: 800)
+            frame: ScreenCoordinateSpace.toWindowServer(rect: closingAppKitFrame)
         )
         addWindow(leftToken, workspaceId: localWorkspaceId, controller: controller)
         addWindow(
@@ -781,6 +832,7 @@ final class WindowCloseFocusRecoveryTests: XCTestCase {
             leftNode: leftNode,
             closingNode: closingNode,
             rightNode: rightNode,
+            closingAppKitFrame: closingAppKitFrame,
             closingMetadata: closingMetadata
         )
     }

@@ -11,6 +11,7 @@ struct OmniWMApp: App {
     @State private var bootstrap: AppBootstrapState
 
     init() {
+        AppRelaunch.awaitPredecessor()
         AppLanguagePreference.applyConfiguredLanguage()
         let bootstrap = AppBootstrapState()
         _bootstrap = State(wrappedValue: bootstrap)
@@ -19,7 +20,14 @@ struct OmniWMApp: App {
 
     var body: some Scene {
         Settings {
-            SettingsSceneRedirectView(bootstrap: bootstrap)
+            EmptyView()
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button(String(localized: "Settings…")) { bootstrap.showSettings() }
+                    .keyboardShortcut(",", modifiers: .command)
+                    .disabled(!bootstrap.isReady)
+            }
         }
     }
 }

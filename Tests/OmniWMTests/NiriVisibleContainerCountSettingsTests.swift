@@ -51,6 +51,230 @@ final class NiriVisibleContainerCountSettingsTests: XCTestCase {
         XCTAssertEqual(after.right, before.right)
     }
 
+    func testCountChangesLeaveColumnsAloneWithKeepSizesOnSettingsChange() throws {
+        let fixture = try makeFixture()
+        fixture.controller.settings.niri.defaultContainerPrimarySpan = nil
+        fixture.controller.updateNiriConfig(defaultContainerPrimarySpan: .some(nil))
+        fixture.controller.settings.niri.keepSizesOnSettingsChange = true
+        let before = widths(fixture)
+
+        overrideVisibleContainerCount(4, on: fixture.leftMonitor, fixture: fixture)
+        fixture.controller.rebalanceNiriSizesForVisibleContainerCountChange(on: fixture.leftMonitor.id)
+        fixture.controller.settings.niri.visibleContainerCount = 3
+        fixture.controller.updateNiriConfig(visibleContainerCount: 3)
+        fixture.controller.rebalanceNiriSizesForVisibleContainerCountChange()
+
+        XCTAssertEqual(widths(fixture).left, before.left)
+        XCTAssertEqual(widths(fixture).right, before.right)
+    }
+
+    func testSpanChangesLeaveColumnsAloneWithKeepSizesOnSettingsChange() throws {
+        let fixture = try makeFixture()
+        fixture.controller.settings.niri.keepSizesOnSettingsChange = true
+        let before = widths(fixture)
+
+        fixture.controller.settings.niri.defaultContainerPrimarySpan = 0.95
+        fixture.controller.updateNiriConfig(defaultContainerPrimarySpan: 0.95)
+        overrideSpan(.custom(0.6), on: fixture.leftMonitor, fixture: fixture)
+
+        XCTAssertEqual(widths(fixture).left, before.left)
+        XCTAssertEqual(widths(fixture).right, before.right)
+        XCTAssertEqual(fixture.engine.defaultContainerPrimarySpan, 0.95)
+    }
+
+    func testAGlobalSpanModeChangeRebalancesUnlessSizesAreKept() throws {
+        let customSpan = 0.8
+        for keepsSizes in [false, true] {
+            let fixture = try makeFixture()
+            let settings = fixture.controller.settings.niri
+            settings.keepSizesOnSettingsChange = keepsSizes
+            let initial = widths(fixture)
+            let auto = 1 / CGFloat(settings.visibleContainerCount)
+
+            settings.defaultContainerPrimarySpan = customSpan
+            fixture.controller.applyNiriDefaultSpanSettings()
+            let custom = widths(fixture)
+            XCTAssertEqual(
+                custom.left,
+                keepsSizes ? initial.left : [CGFloat(customSpan), CGFloat(customSpan)],
+                "\(keepsSizes)"
+            )
+            XCTAssertEqual(
+                custom.right,
+                keepsSizes ? initial.right : [CGFloat(customSpan), CGFloat(customSpan)],
+                "\(keepsSizes)"
+            )
+            XCTAssertEqual(fixture.engine.defaultContainerPrimarySpan, CGFloat(customSpan))
+
+            settings.defaultContainerPrimarySpan = nil
+            fixture.controller.applyNiriDefaultSpanSettings()
+            XCTAssertEqual(widths(fixture).left, keepsSizes ? initial.left : [auto, auto], "\(keepsSizes)")
+            XCTAssertEqual(widths(fixture).right, keepsSizes ? initial.right : [auto, auto], "\(keepsSizes)")
+            XCTAssertNil(fixture.engine.defaultContainerPrimarySpan)
+
+            settings.defaultContainerPrimarySpan = customSpan
+            fixture.controller.applyNiriDefaultSpanSettings()
+            XCTAssertEqual(
+                widths(fixture).left,
+                keepsSizes ? initial.left : [CGFloat(customSpan), CGFloat(customSpan)],
+                "\(keepsSizes)"
+            )
+        }
+    }
+
+    func testAVisibleContainersChangeLeavesFittedColumnsAsDrawnOnlyWhileSizesAreKept() throws {
+        let storedSpans: [CGFloat] = [0.3, 0.2]
+        let newCount = 2
+        for keepsSizes in [false, true] {
+            let fixture = try makeFixture { niri in
+                niri.defaultContainerPrimarySpan = nil
+                niri.visibleContainerCount = 3
+                niri.fitToVisibleContainerCount = true
+            }
+            let settings = fixture.controller.settings.niri
+            fixture.controller.workspaceManager.withEngineMutationScope(in: fixture.leftWorkspaceId) {
+                for (column, span) in zip(fixture.engine.columns(in: fixture.leftWorkspaceId), storedSpans) {
+                    column.width = .proportion(span)
+                    column.cachedWidth = 0
+                }
+            }
+            let fitted = drawnWidths(fixture)
+            XCTAssertTrue(fixture.engine.columns(in: fixture.leftWorkspaceId).allSatisfy { $0.fittedWidth != nil })
+            settings.keepSizesOnSettingsChange = keepsSizes
+
+            settings.visibleContainerCount = newCount
+            fixture.controller.applyNiriVisibleContainerSettings()
+
+            let drawn = drawnWidths(fixture)
+            if keepsSizes {
+                XCTAssertEqual(drawn, fitted)
+                XCTAssertEqual(widths(fixture).left, storedSpans)
+            } else {
+                XCTAssertNotEqual(drawn, fitted)
+                XCTAssertEqual(
+                    widths(fixture).left,
+                    Array(repeating: 1 / CGFloat(newCount), count: storedSpans.count)
+                )
+            }
+        }
+    }
+
+    func testTheSetVisibleContainersCommandMatchesChoosingTheCountInSettings() throws {
+        let command = try makeFixture { $0.defaultContainerPrimarySpan = nil }
+        let slider = try makeFixture { $0.defaultContainerPrimarySpan = nil }
+        let count = 4
+        XCTAssertFalse(command.controller.settings.niri.fitToVisibleContainerCount)
+
+        XCTAssertEqual(
+            command.controller.commandHandler.performCommand(.sizing(.setVisibleContainers(count))),
+            .executed
+        )
+        slider.controller.settings.niri.fitToVisibleContainerCount = true
+        slider.controller.settings.niri.visibleContainerCount = count
+        slider.controller.applyNiriVisibleContainerSettings()
+
+        let settings = command.controller.settings.niri
+        XCTAssertTrue(settings.fitToVisibleContainerCount)
+        XCTAssertEqual(settings.visibleContainerCount, count)
+        XCTAssertEqual(command.engine.effectiveSettings(for: command.leftMonitor.id).visibleContainerCount, count)
+        XCTAssertTrue(command.engine.effectiveSettings(for: command.leftMonitor.id).fitsVisibleContainerCount)
+        XCTAssertEqual(widths(command).left, widths(slider).left)
+        XCTAssertEqual(widths(command).right, widths(slider).right)
+        XCTAssertEqual(widths(command).left, [1 / CGFloat(count), 1 / CGFloat(count)])
+    }
+
+    func testTheSetVisibleContainersCommandChangesNothingWhenTheCountIsAlreadySet() throws {
+        let fixture = try makeFixture { niri in
+            niri.defaultContainerPrimarySpan = nil
+            niri.visibleContainerCount = 3
+            niri.fitToVisibleContainerCount = true
+        }
+        fixture.controller.workspaceManager.withEngineMutationScope(in: fixture.leftWorkspaceId) {
+            fixture.engine.columns(in: fixture.leftWorkspaceId)[0].width = .proportion(0.4)
+        }
+        let before = widths(fixture)
+
+        XCTAssertEqual(fixture.controller.commandHandler.performCommand(.sizing(.setVisibleContainers(3))), .noChange)
+
+        XCTAssertEqual(widths(fixture).left, before.left)
+        XCTAssertEqual(widths(fixture).right, before.right)
+    }
+
+    func testTheSetVisibleContainersCommandLeavesADisplayOverrideInCharge() throws {
+        let fixture = try makeFixture { $0.defaultContainerPrimarySpan = nil }
+        let overrideCount = 3
+        let globalCount = 4
+        overrideVisibleContainerCount(overrideCount, on: fixture.leftMonitor, fixture: fixture)
+
+        XCTAssertEqual(
+            fixture.controller.commandHandler.performCommand(.sizing(.setVisibleContainers(globalCount))),
+            .executed
+        )
+
+        let left = fixture.engine.effectiveSettings(for: fixture.leftMonitor.id).visibleContainerCount
+        let right = fixture.engine.effectiveSettings(for: fixture.rightMonitor.id).visibleContainerCount
+        XCTAssertEqual(left, overrideCount)
+        XCTAssertEqual(right, globalCount)
+        XCTAssertEqual(widths(fixture).left, [1 / CGFloat(overrideCount), 1 / CGFloat(overrideCount)])
+        XCTAssertEqual(widths(fixture).right, [1 / CGFloat(globalCount), 1 / CGFloat(globalCount)])
+    }
+
+    func testSetVisibleContainersZeroMatchesChoosingOffInSettings() throws {
+        let configure: (NiriSettings) -> Void = { niri in
+            niri.defaultContainerPrimarySpan = nil
+            niri.visibleContainerCount = 3
+            niri.fitToVisibleContainerCount = true
+        }
+        let command = try makeFixture(configure: configure)
+        let slider = try makeFixture(configure: configure)
+        for fixture in [command, slider] {
+            fixture.controller.workspaceManager.withEngineMutationScope(in: fixture.leftWorkspaceId) {
+                fixture.engine.columns(in: fixture.leftWorkspaceId)[0].width = .proportion(0.4)
+            }
+        }
+        let before = widths(command)
+
+        XCTAssertEqual(command.controller.commandHandler.performCommand(.sizing(.setVisibleContainers(0))), .executed)
+        slider.controller.settings.niri.fitToVisibleContainerCount = false
+        slider.controller.applyNiriVisibleContainerSettings()
+
+        XCTAssertFalse(command.controller.settings.niri.fitToVisibleContainerCount)
+        XCTAssertEqual(command.controller.settings.niri.visibleContainerCount, 3)
+        XCTAssertFalse(command.engine.effectiveSettings(for: command.leftMonitor.id).fitsVisibleContainerCount)
+        XCTAssertEqual(widths(command).left, widths(slider).left)
+        XCTAssertEqual(widths(command).left, before.left)
+        XCTAssertEqual(widths(command).right, before.right)
+        XCTAssertEqual(command.controller.commandHandler.performCommand(.sizing(.setVisibleContainers(0))), .noChange)
+    }
+
+    func testTheSetVisibleContainersCommandKeepsSizesWhenSettingsChangesKeepThem() throws {
+        let fixture = try makeFixture { niri in
+            niri.defaultContainerPrimarySpan = nil
+            niri.keepSizesOnSettingsChange = true
+        }
+        let before = widths(fixture)
+
+        XCTAssertEqual(fixture.controller.commandHandler.performCommand(.sizing(.setVisibleContainers(4))), .executed)
+
+        XCTAssertEqual(fixture.controller.settings.niri.visibleContainerCount, 4)
+        XCTAssertEqual(widths(fixture).left, before.left)
+        XCTAssertEqual(widths(fixture).right, before.right)
+    }
+
+    private func drawnWidths(_ fixture: Fixture) -> [CGFloat] {
+        let gap = fixture.controller.innerGap(for: fixture.leftMonitor)
+        fixture.controller.workspaceManager.withEngineMutationScope(in: fixture.leftWorkspaceId) {
+            _ = fixture.engine.calculateLayoutWithVisibility(
+                state: fixture.controller.workspaceManager.niriViewportState(for: fixture.leftWorkspaceId),
+                workspaceId: fixture.leftWorkspaceId,
+                monitorFrame: fixture.controller.insetWorkingFrame(for: fixture.leftMonitor),
+                gaps: (horizontal: gap, vertical: gap),
+                orientation: .horizontal
+            )
+        }
+        return fixture.engine.columns(in: fixture.leftWorkspaceId).map(\.cachedWidth)
+    }
+
     func testMonitorAutoSpanRebalancesWhileGlobalSpanIsCustom() throws {
         let fixture = try makeFixture()
         fixture.controller.settings.niri.defaultContainerPrimarySpan = 0.95
@@ -183,10 +407,11 @@ final class NiriVisibleContainerCountSettingsTests: XCTestCase {
         return (proportions(fixture.leftWorkspaceId), proportions(fixture.rightWorkspaceId))
     }
 
-    private func makeFixture() throws -> Fixture {
+    private func makeFixture(configure: (NiriSettings) -> Void = { _ in }) throws -> Fixture {
         let leftMonitor = makeMonitor(displayId: 868_001, x: 0)
         let rightMonitor = makeMonitor(displayId: 868_002, x: 1600)
         let settings = makeSettings(left: leftMonitor, right: rightMonitor)
+        configure(settings.niri)
         let controller = WMController(settings: settings)
         controller.workspaceManager.applyMonitorConfigurationChange([leftMonitor, rightMonitor])
         controller.workspaceManager.applySettings()

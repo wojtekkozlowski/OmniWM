@@ -3,11 +3,21 @@
 
 import Foundation
 @testable import OmniWM
+import OmniWMAutomation
 import OmniWMScriptHost
 import QuartzCore
 import XCTest
 
 let failureBound: TimeInterval = 30
+
+func serialTestQueue(_ label: String) -> DispatchSerialQueue {
+    DispatchSerialQueue(label: label, qos: .unspecified, attributes: [], autoreleaseFrequency: .workItem, target: nil)
+}
+
+func notificationPreferences(_ apps: [[String: Any]]) throws -> Data {
+    let root: [String: Any] = ["version": ShellNotificationPreferences.supportedVersion, "apps": apps]
+    return try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
+}
 
 func floatStored<T: BinaryFloatingPoint>(_ value: T) -> T {
     T(Float(value))
@@ -29,6 +39,27 @@ func recipeStored<T: BinaryFloatingPoint>(_ value: T) -> T {
 
 func pathNumber(_ value: Double) -> Double {
     Double(String(format: "%.3f", value)) ?? .nan
+}
+
+enum ShellContextDataExample {
+    static let visibleContainersMarker = "`ctx.data.visibleContainers` is"
+
+    static func visibleContainersWidget() throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let page = try String(
+            contentsOf: root.appendingPathComponent("website/src/content/docs/omnishell/reference/context-data.mdx"),
+            encoding: .utf8
+        )
+        let marker = try XCTUnwrap(page.range(of: visibleContainersMarker))
+        let start = try XCTUnwrap(page.range(of: "```lua\n", range: marker.upperBound ..< page.endIndex))
+        let end = try XCTUnwrap(page.range(of: "\n```", range: start.upperBound ..< page.endIndex))
+        return String(page[start.upperBound ..< end.lowerBound])
+    }
+
+    static func visibleContainersLabel(_ count: Int) -> String {
+        count == IPCVisibleContainerCounts.range.lowerBound ? "VC Off" : "VC \(count)"
+    }
 }
 
 struct MissingTestPrerequisite: Error, CustomStringConvertible {
@@ -163,6 +194,12 @@ extension AsyncStream<Void>.Iterator {
             XCTFail("No change arrived before the stream ended", file: file, line: line)
             throw LayoutChangeMissing()
         }
+    }
+}
+
+extension ShellProfiles {
+    static func setValue<Value: Encodable>(_ value: Value?, at key: [String], in shellDirectory: URL) throws -> Bool {
+        try setNodes([(key, value.map { try .encoding($0) })], in: shellDirectory)
     }
 }
 

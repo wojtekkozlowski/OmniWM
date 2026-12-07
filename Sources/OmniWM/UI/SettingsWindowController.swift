@@ -8,9 +8,17 @@ import SwiftUI
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let shared = SettingsWindowController()
 
-    private let presenter = HostedWindowPresenter()
+    private let presenter: HostedWindowPresenter
     private let navigation = SettingsNavigationModel()
     private let windowCornerPreferences = GlobalWindowCornerPreferences()
+
+    init(presenter: HostedWindowPresenter = HostedWindowPresenter()) {
+        self.presenter = presenter
+    }
+
+    var window: NSWindow? {
+        presenter.window
+    }
 
     func show(
         settings: SettingsStore,
@@ -32,20 +40,37 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             navigation.request(SettingsRoute(section: section, anchor: anchor))
         }
         if let launcherRequest { navigation.presentLauncherEntry(launcherRequest) }
-        if let appRuleDraft {
-            navigation.presentRuleDraft(appRuleDraft)
+        if let appRuleDraft { navigation.presentRuleDraft(appRuleDraft) }
+
+        if let window = presenter.window,
+           controller.shellAppWindowManager.showSettingsWindow(window, shouldClose: closeGuard(for: window))
+        {
+            return
         }
 
         presenter.present(
             title: String(localized: "OmniWM Settings"),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            contentSize: NSSize(width: 1040, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            contentSize: NSSize(width: 1040, height: 792),
             minSize: NSSize(width: 760, height: 560),
             configure: { [weak self] window in
                 window.delegate = self
+                controller.workspaceBarManager.shellConfiguration.formulaConfirmation = settings.formulaConfirmation
+                settings.formulaConfirmation.canPresent = { [weak window] in
+                    guard let window else { return false }
+                    return window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+                }
                 self?.navigation.closeWindow = { [weak window] in window?.close() }
             },
-            onWillClose: { [weak self] in self?.navigation.ruleEditorState.isDirty = false },
+            onWillClose: { [weak self] in
+                settings.formulaConfirmation.canPresent = nil
+                settings.formulaConfirmation.discard()
+                self?.navigation.ruleEditorState.isDirty = false
+            },
+            onPresented: { [weak self] window in
+                guard let self else { return }
+                controller.shellAppWindowManager.showSettingsWindow(window, shouldClose: closeGuard(for: window))
+            },
             content: {
                 SettingsView(
                     settings: settings,
@@ -56,6 +81,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 )
             }
         )
+    }
+
+    private func closeGuard(for window: NSWindow) -> () -> Bool {
+        { [weak self, weak window] in
+            guard let self, let window else { return true }
+            return windowShouldClose(window)
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

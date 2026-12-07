@@ -339,7 +339,7 @@ final class NiriScrollOverlay {
 
     private func show(backdropImage: CGImage, monitor: Monitor) {
         let requested = monitor.visibleFrame
-        let panel = WorkspaceSwipePreviewPanel(frame: requested)
+        let panel = WorkspaceSwipePreviewPanel(frame: requested, waitingFor: [])
         // Above managed windows but under the Dock, menu bar and workspace bar, which can sit
         // inside this frame on a secondary display.
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) - 1)

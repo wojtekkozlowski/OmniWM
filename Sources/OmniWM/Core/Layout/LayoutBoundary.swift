@@ -282,6 +282,7 @@ struct WorkspaceLayoutPlan {
     var isAnimationTick = false
     var continuesMotion = false
     var isInteractiveResize = false
+    var isInteractiveMove = false
     var isActiveWorkspace = true
     var isSlideInFlight = false
 }

@@ -19,9 +19,8 @@ final class TabRailTrackView: NSVisualEffectView {
         refreshAppearance()
     }
 
-    @available(*, unavailable)
     required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+        nil
     }
 
     override func hitTest(_: NSPoint) -> NSView? {
@@ -30,6 +29,10 @@ final class TabRailTrackView: NSVisualEffectView {
 
     func presentedMarkerRects() -> [Int: CGRect] {
         overlayView.presentedMarkerRects()
+    }
+
+    func visualIndex(at point: CGPoint) -> Int? {
+        overlayView.visualIndex(at: point)
     }
 
     func update(

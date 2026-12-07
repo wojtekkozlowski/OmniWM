@@ -52,7 +52,10 @@ enum ShellSettingsPreview {
             projection: .init(items: [], scratchpads: []), backgroundOpacity: resolved.backgroundOpacity,
             barHeight: height
         )
-        return ShellBarStyle(resolved, settings: isolated, snapshot: snapshot)
+        return ShellBarStyle(
+            resolved, settings: isolated, snapshot: snapshot,
+            menuBarHidden: WorkspaceBarManager.hidesMenuBar(resolved)
+        )
     }
 
     @MainActor
@@ -132,8 +135,9 @@ enum ShellSettingsPreview {
                 surface: islandData
             ), settings: config.widgetSettings, expanded: expanded, renderBudget: renderBudget
         )
+        let paletteDark = request.dark || (islandSize == nil && request.style.solidBlack)
         let images = try await ShellSettingsPreviewRaster.render(
-            trees, theme: config.theme, dark: request.dark, scale: request.scale, limit: islandSize
+            trees, theme: config.theme, dark: paletteDark, scale: request.scale, limit: islandSize
         )
         try Task.checkCancellation()
         if let image = images.first, islandSize != nil { return image.image }
@@ -143,7 +147,7 @@ enum ShellSettingsPreview {
     static func input(
         _ name: String, config: ShellConfig, components: [ShellComponentInstance]? = nil
     ) -> ShellWidgetSourceLoader.Input? {
-        guard let source = config.widget(name) ?? ShellConfig.bundledWidget(name) else { return nil }
+        guard let source = config.resolvedWidget(name) else { return nil }
         return ShellWidgetSourceLoader.Input(
             name: name, shellDirectory: config.directories.first ?? source.deletingLastPathComponent(),
             sourceURL: source, directories: config.directories, profile: config.profile, components: components

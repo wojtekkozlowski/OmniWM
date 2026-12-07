@@ -9,11 +9,13 @@ struct SwipeEvent {
 }
 
 final class SwipeTracker {
+    static let defaultHistoryLimit: TimeInterval = 0.080
+
     private let historyLimit: TimeInterval
     private var history: [SwipeEvent] = []
     private(set) var position: Double = 0
 
-    init(historyLimit: TimeInterval = 0.080) {
+    init(historyLimit: TimeInterval = defaultHistoryLimit) {
         self.historyLimit = historyLimit
     }
 
@@ -58,6 +60,12 @@ final class SwipeTracker {
         let totalDelta = history.reduce(0.0) { $0 + $1.delta }
         let velocity = totalDelta / totalTime
         return velocity.isFinite ? velocity : 0
+    }
+
+    func velocity(atRelease timestamp: TimeInterval) -> Double {
+        guard timestamp.isFinite else { return 0 }
+        trimHistory(currentTime: timestamp)
+        return velocity()
     }
 
     private func trimHistory(currentTime: TimeInterval) {

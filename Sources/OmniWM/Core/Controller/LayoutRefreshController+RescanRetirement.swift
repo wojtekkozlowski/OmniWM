@@ -104,7 +104,7 @@ extension LayoutRefreshController {
         let eligibleKeys: Set<WindowToken>? = switch scope {
         case .all:
             nil
-        case let .targeted(appPIDs, _, nativeSpaceWindowIdsByPID):
+        case let .targeted(appPIDs, _, nativeSpaceWindowIdsByPID, _):
             Set(
                 trackedEntries.lazy
                     .filter {
@@ -184,7 +184,7 @@ extension LayoutRefreshController {
                       let entry = controller.workspaceManager.entry(for: token)
                 else { return false }
                 return (
-                    entry.layoutReason != .nativeFullscreen
+                    entry.lifetimeAuthority == .axTopLevelInventory && entry.layoutReason != .nativeFullscreen
                         || nativeFullscreenRetirementKeys.contains(token)
                 )
                     && !controller.workspaceManager.spaceTopology

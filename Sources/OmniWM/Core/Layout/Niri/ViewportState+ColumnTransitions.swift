@@ -13,6 +13,7 @@ extension ViewportState {
         centerMode: CenterFocusedColumn,
         alwaysCenterSingleColumn: Bool = false,
         fromColumnIndex: Int? = nil,
+        edges: ViewportEdgeRules = .init(),
         scale: CGFloat = 2.0,
         viewFrame: CGRect? = nil
     ) {
@@ -54,6 +55,7 @@ extension ViewportState {
             centerMode: centerMode,
             alwaysCenterSingleColumn: alwaysCenterSingleColumn,
             fromContainerIndex: fromColumnIndex ?? prevActiveColumn,
+            edges: edges,
             scale: scale,
             viewFrame: viewFrame
         )
@@ -95,6 +97,7 @@ extension ViewportState {
         alwaysCenterSingleColumn: Bool = false,
         animationConfig: SpringConfig? = nil,
         fromContainerIndex: Int? = nil,
+        edges: ViewportEdgeRules = .init(),
         scale: CGFloat = 2.0,
         viewFrame: CGRect? = nil
     ) {
@@ -110,7 +113,6 @@ extension ViewportState {
             sizeKeyPath: sizeKeyPath
         )
         let stationaryViewStart = activePos + stationaryOffset
-        let pixelEpsilon: CGFloat = 1.0 / max(scale, 1.0)
 
         let targetOffset = computeVisibleOffset(
             containerIndex: containerIndex,
@@ -120,13 +122,13 @@ extension ViewportState {
             centerMode: centerMode,
             alwaysCenterSingleColumn: alwaysCenterSingleColumn,
             fromContainerIndex: fromContainerIndex,
+            edges: edges,
             scale: scale,
             viewFrame: viewFrame
         )
 
-        if abs(targetOffset - stationaryOffset) <= pixelEpsilon {
-            return
-        }
+        guard let targetOffset = Self.visibilityCorrection(from: stationaryOffset, to: targetOffset, scale: scale)
+        else { return }
 
         if animate {
             animateToOffset(

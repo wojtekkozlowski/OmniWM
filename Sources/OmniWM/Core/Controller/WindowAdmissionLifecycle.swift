@@ -100,6 +100,31 @@ struct PendingFocusedManagedActivation {
     let callbackGeneration: UInt64?
 }
 
+enum WindowRuleRetryAuthority: Equatable {
+    case automatic
+    case explicitRuleApply
+    case script(ConfigScriptRuleApplyOwner)
+
+    var scriptOwner: ConfigScriptRuleApplyOwner? {
+        if case let .script(owner) = self { return owner }
+        return nil
+    }
+
+    @MainActor
+    func isExplicit(in controller: @autoclosure () -> WMController?) -> Bool {
+        switch self {
+        case .automatic: false
+        case .explicitRuleApply: true
+        case let .script(owner):
+            if let controller = controller() {
+                owner.refusal(in: controller) == nil
+            } else {
+                false
+            }
+        }
+    }
+}
+
 enum AdmissionRetryTrigger {
     case create
     case candidate(
@@ -118,9 +143,14 @@ enum AdmissionRetryTrigger {
         newWindow: AXManagedWindowIdentity,
         managedReplacementMetadata: ManagedReplacementMetadata?,
         admissionHints: ManagedWindowAdmissionHints?,
-        sizeConstraints: WindowSizeConstraints?
+        sizeConstraints: WindowSizeConstraints?,
+        minimizedAttribute: Bool? = nil
     )
-    case ruleReevaluation(token: WindowToken, axRef: AXWindowRef)
+    case ruleReevaluation(
+        token: WindowToken,
+        axRef: AXWindowRef,
+        authority: WindowRuleRetryAuthority = .automatic
+    )
 
     var allowsTrackedIdentityReplacement: Bool {
         if case .create = self { return true }
@@ -155,9 +185,9 @@ enum AdmissionRetryTrigger {
             []
         case let .candidate(token, _, _),
              let .focused(token, _, _, _),
-             let .ruleReevaluation(token, _):
+             let .ruleReevaluation(token, _, _):
             [token.pid]
-        case let .identityRebind(oldWindow, newWindow, _, _, _):
+        case let .identityRebind(oldWindow, newWindow, _, _, _, _):
             [oldWindow.token.pid, newWindow.token.pid]
         }
     }
@@ -226,6 +256,7 @@ struct AdmissionRetryState {
     var exhausted: Bool
     var executionPhase: AdmissionRetryExecutionPhase = .waiting
     var identityRebindTargetDestroyed = false
+    var rebindMinimization: WindowMinimizationObservation?
     var preparedSubscriptionRetainCount = 0
     var focusedAdmissionReplayExecutionOwner: UInt64?
     var task: Task<Void, Never>?

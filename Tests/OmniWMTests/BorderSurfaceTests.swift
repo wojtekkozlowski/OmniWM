@@ -89,6 +89,8 @@ final class BorderSurfaceTests: XCTestCase {
         var backingScale: CGFloat = 2
         var screenFrame = CGRect(x: 0, y: 0, width: 5000, height: 5000)
         var orderCalls: [OrderCall] = []
+        var reportsBorderBelowOnQuery: Int?
+        var orderQueries: [[CGWindowID]] = []
         var failsNextCreation = false
         var windowInfoProvider: @MainActor (UInt32) -> WindowServerInfo? = {
             WindowServerInfo(id: $0, pid: 1234, level: 0, frame: .zero)
@@ -98,7 +100,7 @@ final class BorderSurfaceTests: XCTestCase {
             BorderWindow.Operations(
                 createLayerPanel: { [weak self] frame in
                     _ = NSApplication.shared
-                    guard let panel = RecordingLayerPanel(frame: frame) else { return nil }
+                    guard let panel = RecordingLayerPanel(frame: frame, prefersNativeRim: true) else { return nil }
                     panel.invalidWindowNumber = self?.failsNextCreation == true
                     self?.failsNextCreation = false
                     self?.layerPanels.append(panel)
@@ -458,6 +460,250 @@ final class BorderSurfaceTests: XCTestCase {
         XCTAssertEqual(recorder.layerPanels.first?.renderedCornerRadii, cornersAfterFirst)
         XCTAssertEqual(recorder.layerPanels.first?.borderUpdateCount, updatesAfterFirst)
         XCTAssertGreaterThan(recorder.orderCalls.count, moveAndOrdersAfterFirst)
+    }
+
+    @MainActor
+    func testFrameChangeOfAnOwnedFocusedWindowRedrawsTheBorder() throws {
+        let (controller, entry) = try reconcileFixture()
+        let unrelatedWindowId = entry.windowId + 1
+        let surfaceIds = registerOwnedWindows([entry.windowId, unrelatedWindowId], in: controller)
+        defer { unregisterOwnedWindows(surfaceIds, in: controller) }
+        controller.surfaceReconciler.reconcileNow()
+        XCTAssertFalse(controller.surfaceReconciler.reconcileScheduled)
+
+        controller.axEventHandler.handleFrameChanged(windowId: UInt32(unrelatedWindowId))
+        XCTAssertFalse(controller.surfaceReconciler.reconcileScheduled)
+
+        controller.axEventHandler.handleFrameChanged(windowId: UInt32(entry.windowId))
+        XCTAssertTrue(controller.surfaceReconciler.reconcileScheduled)
+    }
+
+    @MainActor
+    func testFrameChangeOfAnOwnedFocusedWindowLeavesDisabledBordersAlone() throws {
+        let (controller, entry) = try reconcileFixture()
+        let surfaceIds = registerOwnedWindows([entry.windowId], in: controller)
+        defer { unregisterOwnedWindows(surfaceIds, in: controller) }
+        controller.settings.borders.enabled = false
+        controller.borderSettingsChanged()
+        controller.surfaceReconciler.reconcileNow()
+        XCTAssertFalse(controller.surfaceReconciler.reconcileScheduled)
+
+        controller.axEventHandler.handleFrameChanged(windowId: UInt32(entry.windowId))
+        XCTAssertFalse(controller.surfaceReconciler.reconcileScheduled)
+    }
+
+    @MainActor
+    private func registerOwnedWindows(_ windowIds: [Int], in controller: WMController) -> [String] {
+        windowIds.map { windowId in
+            let surfaceId = "owned-border-frame-\(windowId)"
+            controller.ownedWindowRegistry.registerWindowNumber(
+                surfaceId: surfaceId,
+                policy: SurfacePolicy(
+                    kind: .utility, hitTestPolicy: .frontmostInteractive, capturePolicy: .included,
+                    suppressesManagedFocusRecovery: false
+                ),
+                windowNumber: windowId, frameProvider: { self.frame }, visibilityProvider: { true }
+            )
+            XCTAssertTrue(controller.isOwnedWindow(windowNumber: windowId))
+            return surfaceId
+        }
+    }
+
+    @MainActor
+    private func unregisterOwnedWindows(_ surfaceIds: [String], in controller: WMController) {
+        for surfaceId in surfaceIds {
+            controller.ownedWindowRegistry.unregister(surfaceId: surfaceId)
+        }
+        controller.hasStartedServices = false
+        controller.surfaceReconciler.cleanup()
+    }
+
+    @MainActor
+    func testNativeOrderOutImmediatelyHidesOnlyTheMatchingBorder() throws {
+        let (controller, entry) = try reconcileFixture()
+        let recorder = BorderOperationsRecorder()
+        let reconciler = SurfaceReconciler(controller: controller, borderApplier: makeApplier(recorder))
+        defer {
+            controller.hasStartedServices = false
+            reconciler.cleanup()
+        }
+        reconciler.noteBorderChanged()
+        reconciler.reconcileNow()
+        XCTAssertEqual(reconciler.appliedScene.border?.token, entry.token)
+        let orderCount = recorder.orderCalls.count
+
+        reconciler.hideNativeBorder(for: WindowToken(pid: entry.pid, windowId: entry.windowId + 1))
+        XCTAssertEqual(recorder.orderCalls.count, orderCount)
+        XCTAssertEqual(reconciler.appliedScene.border?.token, entry.token)
+
+        reconciler.hideNativeBorder(for: entry.token)
+        XCTAssertEqual(recorder.orderCalls.count, orderCount + 1)
+        XCTAssertEqual(recorder.orderCalls.last?.order, .out)
+        XCTAssertNil(reconciler.appliedScene.border)
+        XCTAssertFalse(reconciler.reconcileScheduled)
+    }
+
+    @MainActor
+    func testFocusedFloatingWindowUsesTheFloatingBorderColor() throws {
+        let (controller, entry) = try reconcileFixture()
+        let tiledColor = SettingsColor(red: 0.1, green: 0.4, blue: 0.9, alpha: 1)
+        let floating = SettingsColor(red: 1, green: 0.7, blue: 0.25, alpha: 1)
+        controller.settings.borders.color = tiledColor
+        controller.settings.borders.floatingColor = floating
+        let world = WorldView(controller: controller, liveBoundsProvider: { _ in self.frame })
+        XCTAssertEqual(try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world)).config.color, tiledColor)
+
+        XCTAssertTrue(controller.workspaceManager.setWindowMode(.floating, for: entry.token))
+
+        XCTAssertEqual(try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world)).config.color, floating)
+
+        let changed = SettingsColor(red: 0.6, green: 0.3, blue: 1, alpha: 1)
+        controller.settings.borders.floatingColor = changed
+        XCTAssertEqual(try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world)).config.color, changed)
+
+        let dark = SettingsColor(red: 0.2, green: 0.8, blue: 0.9, alpha: 1)
+        controller.settings.borders.floatingDarkColor = dark
+        controller.borderUsesDarkAppearance = true
+        XCTAssertEqual(try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world)).config.color, dark)
+        controller.borderUsesDarkAppearance = false
+
+        XCTAssertTrue(controller.workspaceManager.setWindowMode(.tiling, for: entry.token))
+
+        XCTAssertEqual(try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world)).config.color, tiledColor)
+    }
+
+    @MainActor
+    func testFloatingColorFollowsAppearance() throws {
+        let (controller, _) = try reconcileFixture()
+        let borders = controller.settings.borders
+        let light = SettingsColor(red: 1, green: 0.7, blue: 0.25, alpha: 1)
+        let dark = SettingsColor(red: 0.2, green: 0.8, blue: 0.9, alpha: 1)
+        func resolved(isDark: Bool) -> SettingsColor? {
+            BorderConfig.from(settings: controller.settings, isDark: isDark).floatingColor
+        }
+
+        borders.floatingColor = light
+        XCTAssertEqual(resolved(isDark: false), light)
+        XCTAssertEqual(resolved(isDark: true), light)
+
+        borders.floatingDarkColor = dark
+        XCTAssertEqual(resolved(isDark: false), light)
+        XCTAssertEqual(resolved(isDark: true), dark)
+
+        borders.floatingColor = nil
+        XCTAssertNil(resolved(isDark: false))
+        XCTAssertEqual(resolved(isDark: true), dark)
+    }
+
+    @MainActor
+    func testDesktopBorderHidesOnlyForFullscreenOnItsOwnDisplay() throws {
+        let (controller, entry) = try reconcileFixture()
+        let manager = controller.workspaceManager
+        let monitor = try XCTUnwrap(manager.monitor(for: entry.workspaceId))
+        let world = WorldView(controller: controller, liveBoundsProvider: { _ in self.frame })
+        let desktop: UInt64 = 1
+        let otherDesktop: UInt64 = 2
+        let fullscreen: UInt64 = 3
+        var topology = SpaceTopology(
+            displays: [
+                .init(displayIdentifier: String(monitor.displayId), spaceIds: [desktop], currentSpaceId: desktop),
+                .init(displayIdentifier: "other", spaceIds: [otherDesktop, fullscreen], currentSpaceId: fullscreen)
+            ],
+            activeSpaceId: fullscreen, fullscreenSpaceIds: [fullscreen], windowSpace: [entry.windowId: desktop]
+        )
+        manager.commitSpaceTopology(topology)
+        let previous = try XCTUnwrap(SurfaceDerivation.deriveBorder(world: world))
+        XCTAssertEqual(previous.token, entry.token)
+        var invalidated: [SessionSurfaceInvalidationScope] = []
+        manager.onRuntimeInvalidation = { _, _, scope in invalidated.append(scope) }
+
+        topology.displays[0].spaceIds.append(fullscreen)
+        topology.displays[0].currentSpaceId = fullscreen
+        topology.displays[1].spaceIds = [otherDesktop]
+        topology.displays[1].currentSpaceId = otherDesktop
+        manager.commitSpaceTopology(topology)
+
+        XCTAssertEqual(invalidated, [.full])
+        XCTAssertNil(SurfaceDerivation.deriveBorder(world: world))
+        XCTAssertNil(SurfaceDerivation.deriveAnimationBorder(world: world, previous: previous))
+
+        invalidated = []
+        topology.windowSpace[entry.windowId] = otherDesktop
+        manager.commitSpaceTopology(topology)
+
+        XCTAssertEqual(invalidated, [.border])
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: world)?.token, entry.token)
+
+        invalidated = []
+        topology.windowSpace[entry.windowId] = desktop
+        manager.commitSpaceTopology(topology)
+
+        XCTAssertEqual(invalidated, [.border])
+        XCTAssertNil(SurfaceDerivation.deriveBorder(world: world))
+
+        invalidated = []
+        topology.displays[0].currentSpaceId = desktop
+        topology.activeSpaceId = desktop
+        manager.commitSpaceTopology(topology)
+
+        XCTAssertEqual(invalidated, [.full])
+        XCTAssertEqual(SurfaceDerivation.deriveBorder(world: world)?.token, entry.token)
+    }
+
+    @MainActor
+    func testMouseUpRestoresFocusBorderOnlyWhenWindowServerReportsItBelowTheTarget() async throws {
+        let (controller, entry) = try reconcileFixture()
+        let recorder = BorderOperationsRecorder()
+        recorder.windowInfoProvider = { WindowServerInfo(id: $0, pid: entry.pid, level: 0, frame: .zero) }
+        let applier = makeApplier(recorder) { _ in self.sample(WindowCornerRadii(uniform: 13)) }
+        let reconciler = SurfaceReconciler(
+            controller: controller,
+            borderApplier: applier,
+            isWindowBelow: { ring, target in
+                recorder.orderQueries.append([ring, target])
+                return recorder.reportsBorderBelowOnQuery == recorder.orderQueries.count
+            }
+        )
+        defer {
+            controller.hasStartedServices = false
+            reconciler.cleanup()
+        }
+        reconciler.reconcileNow()
+        await applier.cornerQueryTask?.value
+        reconciler.reconcileNow()
+
+        let target = UInt32(entry.windowId)
+        let ring = try XCTUnwrap(reconciler.ringWindowId(orderedAbove: target))
+        let panel = try XCTUnwrap(recorder.layerPanels.first)
+        let updates = panel.borderUpdateCount
+        let previousOrders = recorder.orderCalls.count
+
+        reconciler.recheckBorderOrderingAfterMouseUp(at: CGPoint(x: frame.maxX + 20, y: frame.midY))
+        XCTAssertNil(reconciler.borderOrderCheckTask)
+
+        reconciler.recheckBorderOrderingAfterMouseUp(at: frame.center)
+        await reconciler.borderOrderCheckTask?.value
+        XCTAssertEqual(recorder.orderQueries, [[ring, target], [ring, target]])
+        XCTAssertEqual(recorder.orderCalls.count, previousOrders)
+
+        recorder.orderQueries = []
+        recorder.reportsBorderBelowOnQuery = 2
+        reconciler.recheckBorderOrderingAfterMouseUp(at: frame.center)
+        await reconciler.borderOrderCheckTask?.value
+        reconciler.reconcileNow()
+
+        XCTAssertEqual(recorder.orderQueries, [[ring, target], [ring, target]])
+        XCTAssertEqual(recorder.orderCalls.count, previousOrders + 1)
+        XCTAssertEqual(recorder.orderCalls.last?.targetWindowId, target)
+        XCTAssertEqual(recorder.orderCalls.last?.order, .above)
+        XCTAssertEqual(panel.borderUpdateCount, updates)
+
+        recorder.orderQueries = []
+        reconciler.recheckBorderOrderingAfterMouseUp(at: frame.center)
+        let pendingCheck = try XCTUnwrap(reconciler.borderOrderCheckTask)
+        _ = controller.workspaceManager.clearNativeFocusOwner()
+        await pendingCheck.value
+        XCTAssertTrue(recorder.orderQueries.isEmpty)
     }
 
     @MainActor
@@ -834,7 +1080,7 @@ final class BorderSurfaceTests: XCTestCase {
     }
 
     @MainActor
-    func testControllerCachesBorderAppearanceAndRefreshesAfterModeChanges() {
+    func testControllerCachesBorderAppearanceAndRefreshesAfterAppearanceChanges() {
         let app = NSApplication.shared
         let originalAppearance = app.appearance
         defer { app.appearance = originalAppearance }
@@ -848,12 +1094,12 @@ final class BorderSurfaceTests: XCTestCase {
         XCTAssertEqual(WorldView(controller: controller).borderConfig.color, lightColor)
         controller.refreshBorderAppearance()
         XCTAssertEqual(WorldView(controller: controller).borderConfig.color, darkColor)
-        controller.settings.appearanceMode = .light
-        controller.applyCurrentAppearanceMode()
+        app.appearance = NSAppearance(named: .aqua)
+        controller.applyCurrentAppearance()
         XCTAssertFalse(controller.borderUsesDarkAppearance)
         XCTAssertEqual(WorldView(controller: controller).borderConfig.color, lightColor)
-        controller.settings.appearanceMode = .dark
-        controller.applyCurrentAppearanceMode()
+        app.appearance = NSAppearance(named: .darkAqua)
+        controller.applyCurrentAppearance()
         XCTAssertTrue(controller.borderUsesDarkAppearance)
         XCTAssertEqual(WorldView(controller: controller).borderConfig.color, darkColor)
     }

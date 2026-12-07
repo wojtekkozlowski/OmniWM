@@ -10,12 +10,20 @@ extension WMController {
         hiddenBarController.isHidingAvailable
     }
 
+    func observeConfirmedSettingsEdits() {
+        settings.onConfirmedSettingsEdit = { [weak self] in
+            guard let self else { return }
+            applyPersistedSettings(settings, startServices: false)
+        }
+    }
+
     func applyPersistedSettings(_ settings: SettingsStore, startServices: Bool = true) {
         workspaceBarManager.updateShellPermissions(settings, reloadingManagedPolicy: true)
         setAnimationsEnabled(settings.animationsEnabled, persist: false)
         setAnimationSpeed(settings.animationSpeed, persist: false)
-        applyCurrentAppearanceMode()
+        applyCurrentAppearance()
 
+        updateAppRules()
         updateHotkeyBindings(settings.hotkeyBindings)
         updateWindowSwitcherSettings()
         updateKeyboardModeSettings()
@@ -31,7 +39,6 @@ extension WMController {
         updateMonitorNiriSettings()
         updateMonitorDwindleSettings()
         updateMonitorGapSettings()
-        updateAppRules()
 
         borderSettingsChanged()
         setOverviewEnabled(settings.overview.enabled)
@@ -54,12 +61,14 @@ extension WMController {
         if startServices {
             setEnabled(true)
         }
+        statusBarController?.applyStatusItemVisibility()
         refreshStatusBar()
     }
 
     func setAnimationsEnabled(_ enabled: Bool, persist: Bool = true) {
         if persist, settings.animationsEnabled != enabled {
             settings.animationsEnabled = enabled
+            guard settings.animationsEnabled == enabled else { return }
         }
 
         guard motionPolicy.userAnimationsEnabled != enabled else { return }
@@ -71,6 +80,7 @@ extension WMController {
         let speed = AnimationSpeed.normalized(speed)
         if persist, settings.animationSpeed != speed {
             settings.animationSpeed = speed
+            guard settings.animationSpeed == speed else { return }
         }
         if motionPolicy.animationSpeed != speed {
             motionPolicy.animationSpeed = speed
@@ -84,6 +94,7 @@ extension WMController {
     func setTabRailAppIcons(_ enabled: Bool, persist: Bool = true) {
         if persist, settings.tabRailAppIcons != enabled {
             settings.tabRailAppIcons = enabled
+            guard settings.tabRailAppIcons == enabled else { return }
         }
 
         let width = TabRailStyle(appIcons: enabled).reservedWidth
@@ -95,14 +106,13 @@ extension WMController {
         layoutRefreshController.requestRelayout(reason: .layoutConfigChanged)
     }
 
-    func applyCurrentAppearanceMode() {
-        settings.appearanceMode.apply()
+    func applyCurrentAppearance() {
         borderUsesDarkAppearance = Self.effectiveAppearanceUsesDarkAqua
         workspaceBarManager.updateAppearance()
         surfaceReconciler.noteWorldChanged()
     }
 
-    private static var effectiveAppearanceUsesDarkAqua: Bool {
+    static var effectiveAppearanceUsesDarkAqua: Bool {
         NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
 
@@ -114,16 +124,25 @@ extension WMController {
             options: [.new]
         ) { [weak self] _, _ in
             Task { @MainActor [weak self] in
-                self?.refreshBorderAppearance()
-                self?.workspaceBarManager.refreshShellAppearance()
+                self?.refreshEffectiveAppearance(dark: Self.effectiveAppearanceUsesDarkAqua)
             }
         }
     }
 
     func refreshBorderAppearance() {
-        let isDark = Self.effectiveAppearanceUsesDarkAqua
-        guard borderUsesDarkAppearance != isDark else { return }
-        borderUsesDarkAppearance = isDark
+        refreshBorderAppearance(dark: Self.effectiveAppearanceUsesDarkAqua)
+    }
+
+    func refreshEffectiveAppearance(dark: Bool) {
+        refreshBorderAppearance(dark: dark)
+        workspaceBarManager.refreshShellAppearance()
+        statusBarController?.updateMenuBarAppearance()
+        noteConfigScriptAppearance(dark: dark)
+    }
+
+    private func refreshBorderAppearance(dark: Bool) {
+        guard borderUsesDarkAppearance != dark else { return }
+        borderUsesDarkAppearance = dark
         surfaceReconciler.noteBorderChanged()
     }
 
@@ -132,6 +151,44 @@ extension WMController {
         if publishChange {
             publishDisplayChanged()
         }
+    }
+
+    var edgePeekShare: CGFloat? {
+        guard settings.niri.edgePeekPercent > 0 else { return nil }
+        return CGFloat(settings.niri.edgePeekPercent / 100)
+    }
+
+    var niriStripPolicies: NiriStripPolicies {
+        NiriStripPolicies(
+            fitsVisibleContainerCount: settings.niri.fitToVisibleContainerCount,
+            opensNewWindowsAtAppWidth: settings.niri.opensNewWindowsAtAppWidth,
+            keepsSizeOnUnstack: settings.niri.keepSizeOnUnstack,
+            keepsSizesOnDisplayMove: settings.niri.keepSizesOnDisplayMove,
+            keepsStripEndsOnScreen: settings.niri.keepStripEndsOnScreen
+        )
+    }
+
+    func applyNiriStripPolicies() {
+        niriLayoutHandler.updateNiriStripPolicies(niriStripPolicies)
+    }
+
+    func applyNiriDefaultSpanSettings() {
+        updateNiriConfig(defaultContainerPrimarySpan: settings.niri.defaultContainerPrimarySpan)
+        applyNiriStripPolicies()
+    }
+
+    func applyNiriVisibleContainerSettings() {
+        updateNiriConfig(visibleContainerCount: settings.niri.visibleContainerCount)
+        applyNiriStripPolicies()
+        if settings.niri.fitToVisibleContainerCount {
+            rebalanceNiriSizesForVisibleContainerCountChange()
+        }
+        noteVisibleContainersChanged()
+    }
+
+    func noteVisibleContainersChanged() {
+        guard visibleContainersDemanded else { return }
+        surfaceReconciler.noteBordersAndBarsChanged()
     }
 
     private func applyPersistedLayoutSettings(_ settings: SettingsStore) {
@@ -149,8 +206,11 @@ extension WMController {
             singleWindowFit: settings.niri.singleWindowFit,
             edgeOverscroll: settings.niri.edgeOverscroll,
             containerPrimarySpanPresets: settings.niri.containerPrimarySpanPresets,
-            defaultContainerPrimarySpan: settings.niri.defaultContainerPrimarySpan
+            defaultContainerPrimarySpan: settings.niri.defaultContainerPrimarySpan,
+            shrinkToFit: settings.niri.shrinkToFit,
+            edgePeekShare: edgePeekShare
         )
+        applyNiriStripPolicies()
 
         if dwindleEngine == nil {
             enableDwindleLayout()

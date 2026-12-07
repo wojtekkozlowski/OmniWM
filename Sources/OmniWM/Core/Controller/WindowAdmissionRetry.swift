@@ -12,36 +12,22 @@ extension AXEventHandler {
         pid == getpid()
     }
 
-    func deferAdmissionIfNeeded(
-        evaluation: WMController.WindowDecisionEvaluation,
-        axRef: AXWindowRef,
+    func scheduleGeometryAdmissionRetry(
         token: WindowToken,
-        mode: TrackedWindowMode,
+        axRef: AXWindowRef,
         existingEntry: WindowState?,
-        placementOrigin: WorkspacePlacementOrigin = .liveCreate
-    ) -> Bool {
-        let requiresValidation = existingEntry == nil
-            || existingEntry?.mode == .floating && mode == .tiling
-        guard requiresValidation else { return false }
-        guard let controller,
-              controller.shouldDeferAdmission(
-                  evaluation: evaluation,
-                  axRef: axRef,
-                  mode: mode,
-                  windowInfo: evaluation.facts.windowServer
-              ),
-              let windowId = UInt32(exactly: token.windowId)
-        else {
-            return false
-        }
+        placementOrigin: WorkspacePlacementOrigin,
+        ruleAuthority: WindowRuleRetryAuthority = .automatic
+    ) {
         if let existingEntry {
-            _ = scheduleTrackedTilingPromotionRetry(
+            scheduleTrackedTilingPromotionRetry(
                 token: existingEntry.token,
                 axRef: axRef,
-                reason: .degenerateGeometry
+                reason: .degenerateGeometry,
+                authority: ruleAuthority
             )
-        } else {
-            _ = scheduleCandidateAdmissionRetry(
+        } else if let windowId = UInt32(exactly: token.windowId) {
+            scheduleCandidateAdmissionRetry(
                 windowId: windowId,
                 pid: token.pid,
                 axRef: axRef,
@@ -49,7 +35,6 @@ extension AXEventHandler {
                 placementOrigin: placementOrigin
             )
         }
-        return true
     }
 
     @discardableResult
@@ -78,7 +63,8 @@ extension AXEventHandler {
     func scheduleTrackedTilingPromotionRetry(
         token: WindowToken,
         axRef: AXWindowRef,
-        reason: WindowAdmissionPendingReason
+        reason: WindowAdmissionPendingReason,
+        authority: WindowRuleRetryAuthority = .automatic
     ) -> Bool {
         guard let windowId = UInt32(exactly: token.windowId) else { return false }
         return scheduleAdmissionRetry(
@@ -86,8 +72,24 @@ extension AXEventHandler {
             expectedToken: token,
             axRef: axRef,
             reason: reason,
-            trigger: .ruleReevaluation(token: token, axRef: axRef)
+            trigger: .ruleReevaluation(
+                token: token,
+                axRef: axRef,
+                authority: authority
+            )
         )
+    }
+
+    func downgradeExplicitRuleApplyRetry(windowId: Int) {
+        guard let windowId = UInt32(exactly: windowId),
+              var state = admissionRetryStateByWindowId[windowId],
+              case let .ruleReevaluation(token, axRef, authority) = state.trigger,
+              authority != .automatic
+        else {
+            return
+        }
+        state.trigger = .ruleReevaluation(token: token, axRef: axRef)
+        admissionRetryStateByWindowId[windowId] = state
     }
 
     func scheduleAdmissionRetry(
@@ -181,7 +183,7 @@ extension AXEventHandler {
         let permitsTrackedEntry = switch trigger {
         case .ruleReevaluation:
             existingEntry?.token == expectedToken && existingEntry?.mode == .floating
-        case let .identityRebind(oldWindow, _, _, _, _):
+        case let .identityRebind(oldWindow, _, _, _, _, _):
             existingEntry?.token == oldWindow.token
         case .create,
              .candidate,
@@ -225,9 +227,11 @@ extension AXEventHandler {
         let retainedFocusedContinuation = state.flatMap {
             $0.focusedAdmissionContinuation ?? $0.trigger.focusedAdmissionContinuation
         }
-        let effectiveTrigger = preservesPriorTrigger ? state?.trigger ?? trigger : trigger
+        let effectiveTrigger = effectiveAdmissionRetryTrigger(
+            trigger, previous: state?.trigger, retainsPrevious: preservesPriorTrigger
+        )
         let identityRebindSource: ManagedWindowIdentityRebindSource?
-        if case let .identityRebind(oldWindow, _, _, _, _) = effectiveTrigger {
+        if case let .identityRebind(oldWindow, _, _, _, _, _) = effectiveTrigger {
             identityRebindSource = state?.identityRebindSource
                 ?? controller?.workspaceManager.handle(for: oldWindow.token).map {
                     let source = ManagedWindowIdentityRebindSource(
@@ -257,6 +261,30 @@ extension AXEventHandler {
         )
     }
 
+    private func effectiveAdmissionRetryTrigger(
+        _ trigger: AdmissionRetryTrigger, previous: AdmissionRetryTrigger?, retainsPrevious: Bool
+    ) -> AdmissionRetryTrigger {
+        if retainsPrevious, let previous { return previous }
+        guard case let .ruleReevaluation(token, axRef, incoming) = trigger else { return trigger }
+        let prior: WindowRuleRetryAuthority = if case let .ruleReevaluation(previousToken, _, authority)? = previous,
+                                                 previousToken == token
+        {
+            authority
+        } else {
+            .automatic
+        }
+        let authority: WindowRuleRetryAuthority = if incoming == .explicitRuleApply || prior == .explicitRuleApply {
+            .explicitRuleApply
+        } else if incoming.isExplicit(in: controller) {
+            incoming
+        } else if prior.isExplicit(in: controller) {
+            prior
+        } else {
+            .automatic
+        }
+        return .ruleReevaluation(token: token, axRef: axRef, authority: authority)
+    }
+
     private func updateExistingAdmissionRetry(
         _ state: AdmissionRetryState?,
         schedule: AdmissionRetrySchedule,
@@ -264,6 +292,8 @@ extension AXEventHandler {
     ) -> Bool? {
         guard var state else { return nil }
         if state.exhausted {
+            // A fresh create lookup uses this record to validate its reply.
+            if case .running = state.executionPhase { return false }
             releasePreparedWindowSubscriptions(
                 windowId,
                 count: state.preparedSubscriptionRetainCount
@@ -383,6 +413,7 @@ extension AXEventHandler {
         if let source = schedule.identityRebindSource {
             resumeQueuedIdentityRebind(for: source.handle)
         }
+        recheckExhaustedRetryLater(windowId: windowId)
     }
 
     private func scheduleAdmissionRetryTask(

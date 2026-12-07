@@ -10,10 +10,14 @@ extension ShellWidgetHost {
     func reloadConfig() {
         guard configurationWriter?.deferReloadIfWriting() != true else { return }
         var problems: [String] = []
-        let loaded = ShellConfig.load(shellDirectory: shellDirectory, problems: &problems)
-        configProblems = problems
-        guard let next = loaded else { return }
-        applyConfig(next, problems: problems)
+        var attempted = Set<URL>()
+        let loaded = ShellConfig
+            .load(shellDirectory, skippingBrokenLayers: false, problems: &problems) { attempted = $0 }
+        if failedConfigHelpers != attempted {
+            failedConfigHelpers = attempted
+            watchFiles()
+        }
+        applyConfig(loaded ?? config, problems: problems)
     }
 
     func applyConfig(_ next: ShellConfig, problems: [String] = []) {
@@ -26,6 +30,7 @@ extension ShellWidgetHost {
         let previous = config
         if next.profile != previous.profile { closeHiddenBarMenu() }
         config = next
+        if next.helperFiles != previous.helperFiles { watchFiles() }
         refreshBarShaders()
         updateConfiguredComponents(next, from: previous)
         onConfigChange?(next)
@@ -34,9 +39,6 @@ extension ShellWidgetHost {
         {
             Log.shell.notice("Using theme \(next.themeName)")
             appearanceDidChange()
-        }
-        if next.themeName != previous.themeName || next.wallpaperScheme != previous.wallpaperScheme {
-            updateWallpaperPalette()
         }
         updateConfiguredWidgets(next, from: previous)
         updateConfiguredLayout(next, from: previous)
@@ -51,7 +53,7 @@ extension ShellWidgetHost {
         }
         if next.island?.root != previous.island?.root {
             for name in Set([previous.island?.root, next.island?.root].compactMap { $0 }) {
-                guard let state = widgets[name] else { continue }
+                guard let state = widgets[name], !state.isBarComponent else { continue }
                 state.fingerprint = fingerprint(of: state.sourceURL)
                 load(state)
             }
@@ -85,6 +87,9 @@ extension ShellWidgetHost {
         if lanesChanged || next.directories != previous.directories || next.island != previous.island {
             updateIslands(desiredIslands, level: islandLevel)
             rescan(reloadConfiguration: false)
+            onLayoutChange()
+        } else if next.priority != previous.priority {
+            refreshSlots()
             onLayoutChange()
         } else if next.barShader != previous.barShader {
             onLayoutChange()

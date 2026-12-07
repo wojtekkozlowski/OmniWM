@@ -122,11 +122,12 @@ extension LayoutRefreshController {
         monitor: Monitor,
         resolveConstraints: Bool,
         orientation: Monitor.Orientation? = nil,
-        isActiveWorkspace: Bool
+        isActiveWorkspace: Bool,
+        geometry: LayoutMonitorSnapshot? = nil
     ) -> WorkspaceRefreshInput? {
         guard let controller else { return nil }
 
-        let monitorSnapshot = buildMonitorSnapshot(for: monitor, orientation: orientation)
+        let monitorSnapshot = geometry ?? buildMonitorSnapshot(for: monitor, orientation: orientation)
         let neighborAxes = monitor.neighborAxes(among: controller.workspaceManager.monitors)
         var excludedTokens: Set<WindowToken> = []
         var windows: [LayoutWindowSnapshot] = []
@@ -173,6 +174,26 @@ extension LayoutRefreshController {
             layoutReason: entry.layoutReason,
             workArea: buildMonitorSnapshot(for: monitor).workingFrame.size,
             cappedAxes: monitor.neighborAxes(among: controller.workspaceManager.monitors)
+        )
+    }
+
+    func cachedLayoutConstraints(
+        for token: WindowToken,
+        bounds: (workArea: CGSize, cappedAxes: MonitorNeighborAxes)
+    ) -> WindowSizeConstraints {
+        guard let controller, let entry = controller.workspaceManager.entry(for: token) else { return .unconstrained }
+        var constraints = if let metadata = entry.target.hostedMetadata {
+            WindowSizeConstraints(minSize: metadata.minimumSize, maxSize: .zero, isFixed: false)
+        } else {
+            controller.workspaceManager.cachedConstraints(for: token, maxAge: .greatestFiniteMagnitude)
+                ?? .unconstrained
+        }
+        _ = mergeObservedAndRuleConstraints(&constraints, entry: entry, controller: controller)
+        return Self.overflowCappedConstraints(
+            constraints,
+            layoutReason: entry.layoutReason,
+            workArea: bounds.workArea,
+            cappedAxes: bounds.cappedAxes
         )
     }
 

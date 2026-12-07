@@ -5,7 +5,6 @@ import AppKit
 import ApplicationServices
 import Carbon
 import Observation
-import SwiftUI
 
 private final class CommandPaletteActionBox: @unchecked Sendable {
     let action: () -> Void
@@ -30,8 +29,10 @@ enum CommandPaletteKeyboardLanguage {
 
 @MainActor
 struct CommandPaletteEnvironment {
-    var confirmLauncherEntryRemoval: (LauncherEntry, NSWindow?, @escaping @MainActor (Bool) -> Void) -> Void = {
-        LauncherEntryRemovalPrompt.confirm($0, from: $1, completion: $2)
+    var confirmLauncherEntryRemoval: (
+        LauncherEntry, Bool, NSWindow?, @escaping @MainActor (Bool) -> Void
+    ) -> Void = {
+        LauncherEntryRemovalPrompt.confirm($0, clearsShortcut: $1, from: $2, completion: $3)
     }
 
     var requestWindowMarkName: () -> String? = { CommandPaletteMarkNamePrompt.requestName() }
@@ -39,12 +40,17 @@ struct CommandPaletteEnvironment {
         CommandPaletteMarkRemovalPrompt.requestName(from: markNames)
     }
 
+    var quickLook: (
+        [URL], ShellDesktopSource, @escaping ShellDesktopPlatform.PresentationCompletion
+    ) throws -> ShellDesktopPlatform.Presentation = { urls, source, completion in
+        try ShellDesktopPlatform.appKit.quicklook(urls, 1, source, completion)
+    }
+
     var frontmostApplication: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
     var runningApplication: (pid_t) -> NSRunningApplication? = { NSRunningApplication(processIdentifier: $0) }
     var ownBundleIdentifier: () -> String? = { Bundle.main.bundleIdentifier }
     var ownProcessIdentifier: () -> pid_t = { NSRunningApplication.current.processIdentifier }
-    var paletteShortcuts: () -> PaletteShortcuts = { PaletteShortcuts.current() }
-    var observeKeyboardLayout: ((@MainActor () -> Void)?) -> Void = { KeyboardLayoutObserver.shared.observe($0) }
+    var presentationShortcuts: (WMController) -> PresentationShortcuts = { $0.presentationShortcuts() }
     var fetchMenuItems: (pid_t) -> [MenuItemModel] = { MenuAnywhereFetcher().fetchMenuItemsSync(for: $0) }
     var applicationActivationNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter
     var performCommand: (WMController, HotkeyCommand) -> ExternalCommandResult = { controller, command in

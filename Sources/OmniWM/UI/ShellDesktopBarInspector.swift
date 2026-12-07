@@ -19,6 +19,24 @@ struct ShellDesktopBarInspector: View {
         Group {
             if let monitor = editor.monitor {
                 ShellDesktopBarDisplayInspector(editor: editor, monitor: monitor)
+            } else if let display = editor.selectedDisplay {
+                if let style, let row = display.settings(in: style.monitorOverrides) {
+                    SavedBarOverridesSection(
+                        title: editor.configuration.styleTitle(style.profile),
+                        row: row
+                    ) { key, _ in
+                        editor.resetSavedDisplay(row, key: key, profile: style.profile)
+                    }
+                }
+                if let row = display.settings(in: editor.settings.workspaceBar.monitorOverrides) {
+                    SavedBarOverridesSection(
+                        title: String(localized: "All styles"),
+                        row: row,
+                        shared: true
+                    ) { _, change in
+                        editor.resetSharedDisplay(display, change: change)
+                    }
+                }
             } else {
                 positionSection
                 placementSection
@@ -64,6 +82,14 @@ struct ShellDesktopBarInspector: View {
             }
             Toggle("Full Width", isOn: binding("fullWidth", value: style?.settings.fullWidth ?? bar.fullWidth))
                 .help("Span the whole edge of the screen, with each widget group pinned to its start, center, or end")
+            if style?.settings.fullWidth ?? bar.fullWidth,
+               [.belowMenuBar, .bottom].contains(style?.settings.position ?? bar.position)
+            {
+                Toggle("Ignore Side Dock", isOn: binding(
+                    "fullWidthIgnoresDock", value: style?.settings.fullWidthIgnoresDock ?? bar.fullWidthIgnoresDock
+                ))
+                .help("Span the whole display width instead of stopping at a visible side Dock")
+            }
             Picker(
                 "Window Level",
                 selection: binding("windowLevel", value: style?.settings.windowLevel ?? bar.windowLevel)
@@ -168,6 +194,7 @@ struct ShellDesktopBarInspector: View {
                 || style?.monitorOverrides.contains(where: { $0.autoHide == true }) == true
                 || bar.monitorOverrides.contains(where: { $0.autoHide == true })
             {
+                Toggle("Reveal at Screen Edge", isOn: binding("edgeReveal", value: style?.edgeReveal ?? bar.edgeReveal))
                 slider(
                     String(localized: "Auto-Hide Reveal Delay"),
                     key: "autoHideRevealDelayMilliseconds",

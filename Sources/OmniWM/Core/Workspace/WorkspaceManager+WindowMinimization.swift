@@ -17,23 +17,33 @@ extension WorkspaceManager {
     func setWindowMinimized(
         _ minimized: Bool,
         token: WindowToken,
-        source: WMEventSource = .ax
+        source: WMEventSource = .ax,
+        publishesEvent: Bool = true
     ) -> Bool {
-        guard let entry = entry(for: token), entry.observedState.isMinimized != minimized else { return false }
-        if let parent = entry.target.hostedMetadata?.role.parent {
+        guard let (workspaceId, isMinimized) = withEntry(token, { ($0.workspaceId, $0.observedState.isMinimized) }),
+              isMinimized != minimized
+        else { return false }
+        if let parent = withEntry(token, { $0.target.hostedMetadata?.role.parent }) ?? nil {
             guard hostedFamilyRoot(for: token) == parent,
-                  self.entry(for: parent)?.observedState.isMinimized == minimized else { return false }
+                  withEntry(parent, { $0.observedState.isMinimized }) == minimized else { return false }
         }
-        let txn = recordReconcileEvent(.windowMinimizedChanged(
-            token: token,
-            workspaceId: entry.workspaceId,
-            minimized: minimized,
-            source: source
-        ))
-        if txn.plan.focusSession != nil {
-            notifySessionStateChanged()
+        func commit() {
+            let txn = recordReconcileEvent(.windowMinimizedChanged(
+                token: token,
+                workspaceId: workspaceId,
+                minimized: minimized,
+                source: source
+            ))
+            if txn.plan.focusSession != nil {
+                notifySessionStateChanged()
+            }
+            drainPendingRuntimeMonitorOverrideClears()
         }
-        drainPendingRuntimeMonitorOverrideClears()
+        if let observer = scriptWindowMinimizeObserver, publishesEvent {
+            observer.commitMinimization(of: token, minimized: minimized, in: self, commit: commit)
+        } else {
+            commit()
+        }
         return true
     }
 
@@ -43,10 +53,14 @@ extension WorkspaceManager {
         token: WindowToken,
         source: WMEventSource = .ax
     ) -> Bool {
-        guard let entry = entry(for: token), entry.observedState.isNativeWithdrawn != withdrawn else { return false }
+        guard let (workspaceId, isNativeWithdrawn) = withEntry(token, {
+                  ($0.workspaceId, $0.observedState.isNativeWithdrawn)
+              }),
+              isNativeWithdrawn != withdrawn
+        else { return false }
         let txn = recordReconcileEvent(.windowNativeWithdrawalChanged(
             token: token,
-            workspaceId: entry.workspaceId,
+            workspaceId: workspaceId,
             withdrawn: withdrawn,
             source: source
         ))

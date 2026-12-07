@@ -43,6 +43,7 @@ final class ServiceLifecycleManager {
 
     func start() {
         guard let controller, !isStoppingForUser, !quitRequested else { return }
+        controller.startAppTheming()
         let initialPermissionGranted = AccessibilityPermissionMonitor.shared.isGranted
         controller.updateAccessibilityPermissionGranted(initialPermissionGranted)
         setupSeparateSpacesObserver()
@@ -120,11 +121,11 @@ final class ServiceLifecycleManager {
         controller.reconcileEnabledAndHotkeysState()
         controller.eventIntake.open(sink: controller.eventInterpreter)
         controller.layoutRefreshController.setup()
-        controller.axManager.onAppLaunched = { [weak controller] app in
+        controller.axManager.onAppLaunched = { [weak controller] app, intake in
             controller?.refreshUnavailableWorkspaceBarIconOverride(
                 bundleId: app.bundleIdentifier
             )
-            EventIntake.post(.application(.launched(pid: app.processIdentifier)))
+            EventIntake.post(intake)
         }
         controller.axManager.installWorkspaceObservers()
         let runningApplications = NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }
@@ -155,39 +156,9 @@ final class ServiceLifecycleManager {
         controller.spaceTracker.start()
         startLockScreenObserver()
         controller.shellAppWindowManager.reconcileManagementResume()
+        controller.shellAppWindowManager.admitPendingSettingsWindow()
         performStartupRefresh()
         startSecureInputMonitor()
-    }
-
-    private func connectAXFrameCallbacks(_ controller: WMController) {
-        controller.axManager.onTerminalFrameRefusal = { [weak controller] refusal in
-            controller?.niriEdgePictures.frameApplicationEnded(
-                token: WindowToken(pid: refusal.pid, windowId: refusal.windowId),
-                targetFrame: refusal.targetFrame, applied: false
-            )
-            controller?.axEventHandler.handleTerminalFrameRefusal(refusal)
-            controller?.axEventHandler.releaseFocusLossRescan(windowId: refusal.windowId)
-        }
-        controller.axManager.onFrameApplyTerminated = { [weak controller] result in
-            controller?.niriEdgePictures.frameApplicationEnded(
-                token: WindowToken(pid: result.pid, windowId: result.windowId),
-                targetFrame: result.targetFrame, applied: false
-            )
-            controller?.mouseEventHandler.handleNativeTitleBarDragFrameApplyTerminated(result)
-            controller?.axEventHandler.releaseFocusLossRescan(windowId: result.windowId)
-        }
-        controller.axManager.onFrameApplySucceeded = { [weak self] result in
-            self?.handleFrameApplySucceeded(result)
-        }
-        controller.axManager.onStableSizeClamp = { [weak controller] result in
-            controller?.adoptObservedMinimumAfterStableSizeClamp(result)
-        }
-        controller.axManager.onManagedWindowBindingFailed = { [weak controller] pid in
-            controller?.layoutRefreshController.requestFullRescan(
-                reason: .staleFullRescan,
-                scope: .targeted(appPIDs: [pid], nativeSpaceIds: [])
-            )
-        }
     }
 
     private func disconnectAXCallbacks(_ controller: WMController) {
@@ -292,6 +263,7 @@ final class ServiceLifecycleManager {
 
     func stopServices(retainingAXWorkers: Bool) {
         guard let controller else { return }
+        controller.deferredNativeFullscreenFocus = nil
         controller.reconcileEnabledAndHotkeysState()
         if !retainingAXWorkers, let request = controller.intentLedger.activeManagedRequest,
            case .awaitingSameAppActivation = request.phase
@@ -377,9 +349,54 @@ extension ServiceLifecycleManager {
 }
 
 extension ServiceLifecycleManager {
+    func connectAXFrameCallbacks(_ controller: WMController) {
+        controller.axManager.onTerminalFrameRefusal = { [weak controller] refusal in
+            controller?.niriEdgePictures.frameApplicationEnded(
+                token: WindowToken(pid: refusal.pid, windowId: refusal.windowId),
+                targetFrame: refusal.targetFrame, applied: false
+            )
+            controller?.axEventHandler.handleTerminalFrameRefusal(refusal)
+            controller?.niriLayoutHandler.reportSizeTaken(
+                pid: refusal.pid,
+                windowId: refusal.windowId,
+                asked: refusal.targetFrame,
+                taken: refusal.observedFrame
+            )
+            controller?.axEventHandler.releaseFocusLossRescan(windowId: refusal.windowId)
+        }
+        controller.axManager.onFrameApplyTerminated = { [weak controller] result in
+            controller?.niriEdgePictures.frameApplicationEnded(
+                token: WindowToken(pid: result.pid, windowId: result.windowId),
+                targetFrame: result.targetFrame, applied: false
+            )
+            controller?.mouseEventHandler.handleNativeTitleBarDragFrameApplyTerminated(result)
+            controller?.axEventHandler.releaseFocusLossRescan(windowId: result.windowId)
+        }
+        controller.axManager.onFrameApplySucceeded = { [weak self] result in
+            self?.handleFrameApplySucceeded(result)
+        }
+        controller.axManager.onStableSizeClamp = { [weak controller] result in
+            controller?.adoptObservedMinimumAfterStableSizeClamp(result)
+            if let taken = result.writeResult.observedFrame {
+                controller?.niriLayoutHandler.reportSizeTaken(
+                    pid: result.pid,
+                    windowId: result.windowId,
+                    asked: result.targetFrame,
+                    taken: taken,
+                    expectedWindow: result.expectedWindow
+                )
+            }
+        }
+        controller.axManager.onManagedWindowBindingFailed = { [weak controller] pid in
+            controller?.layoutRefreshController.requestFullRescan(
+                reason: .staleFullRescan,
+                scope: .targeted(appPIDs: [pid], nativeSpaceIds: [])
+            )
+        }
+    }
+
     func handleFrameApplySucceeded(_ result: AXFrameApplyResult) {
         guard let controller else { return }
-        controller.resizeOverlay.frameApplied(windowId: result.windowId)
         controller.niriEdgePictures.frameApplicationEnded(
             token: WindowToken(pid: result.pid, windowId: result.windowId),
             targetFrame: result.targetFrame

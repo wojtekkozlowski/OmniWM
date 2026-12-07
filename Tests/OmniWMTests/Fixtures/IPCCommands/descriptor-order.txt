@@ -58,6 +58,7 @@ reset-window-secondary-span
 set-container-primary-span
 set-window-primary-span
 set-window-secondary-span
+set-visible-containers
 swap-workspace-with-monitor
 balance-sizes
 move-to-root
@@ -65,10 +66,13 @@ toggle-split
 swap-split
 resize
 resize-focused
+resize-direction
 preselect
 preselect-clear
 open-command-palette
 open-command-palette-mode
+window-switcher
+window-switcher
 raise-all-floating-windows
 toggle-floating-focus
 rescue-offscreen-windows
@@ -77,6 +81,7 @@ close-focused-window
 scratchpad-assign
 scratchpad-toggle
 open-menu-anywhere
+open-settings
 toggle-workspace-bar
 hidden-bar-panel
 toggle-quake-terminal

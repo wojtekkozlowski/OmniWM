@@ -8,7 +8,7 @@ import Foundation
 final class WorldStore {
     private let model: WindowModel
     let windows: WindowModel.ReadView
-    private let trace: ReconcileTraceRecorder
+    let trace: ReconcileTraceRecorder
     private(set) var seq: UInt64 = 0
     private(set) var focus = FocusSessionSnapshot()
     private(set) var viewports: [WorkspaceDescriptor.ID: ViewportState] = [:]
@@ -23,24 +23,39 @@ final class WorldStore {
     private(set) var epochMarks = InvalidationMarks()
     private var broadcastMarks = InvalidationMarks()
     private var workspaceMarks: [WorkspaceDescriptor.ID: InvalidationMarks] = [:]
-    private var commitDepth = 0
+    private(set) var commitDepth = 0
     private var currentCommitEvent: WMEvent?
 
-    var isEngineMutationSanctioned: Bool {
-        commitDepth > 0
+    var pendingScriptWindowState: ConfigScriptEventObservers?
+    var scriptWindowModeObserver: ConfigScriptEventObservers?
+    var scriptWindowMinimizeObserver: ConfigScriptEventObservers?
+    var scriptWindowMoveObserver: ConfigScriptEventObservers?
+    private var pendingWindowMoves: ConfigScriptWindowMoves?
+
+    func installWindowModeObserver(_ observer: ConfigScriptEventObservers?) {
+        scriptWindowModeObserver = observer
+        model.onModeChange = observer?.noteModeChange(_:was:)
     }
 
-    private func pushEngineSanction() {
-        let sanctioned = isEngineMutationSanctioned
-        niriEngine?.isMutationSanctioned = sanctioned
-        dwindleEngine?.isMutationSanctioned = sanctioned
+    func installWindowMoveObserver(_ observer: ConfigScriptEventObservers?) {
+        scriptWindowMoveObserver = observer
+        guard let catalog = observer?.controller?.workspaceManager.workspaceCatalog else {
+            pendingWindowMoves = nil
+            model.onMembershipChange = nil
+            return
+        }
+        let moves = ConfigScriptWindowMoves()
+        pendingWindowMoves = moves
+        model.onMembershipChange = { [unowned self] change in
+            moves.record(change, depth: commitDepth, primary: currentCommitEvent?.token, catalog: catalog)
+        }
     }
 
-    init(nowProvider: @escaping () -> Date = Date.init) {
+    init(validatesScopes: Bool = WorldStore.validatesScopesByDefault, nowProvider: @escaping () -> Date = Date.init) {
         let model = WindowModel()
         self.model = model
         windows = WindowModel.ReadView(model: model)
-        trace = ReconcileTraceRecorder(nowProvider: nowProvider)
+        trace = ReconcileTraceRecorder(validatesScopes: validatesScopes, nowProvider: nowProvider)
     }
 
     @discardableResult
@@ -52,6 +67,56 @@ final class WorldStore {
         preMutate: () -> Void = {},
         resolvePlan: (ActionPlan, WindowToken?, ReconcileSnapshot) -> ActionPlan
     ) -> ReconcileTxn {
+        inCommitFrame(event) { isOutermost in
+            let windowExistedBeforeMutation = if case .windowAdmitted = event {
+                event.token.flatMap { model.entry(for: $0) } != nil
+            } else {
+                false
+            }
+            preMutate()
+            let familyEvents = hostedFamilyEvents(for: event, monitors: monitors)
+            applyWindowMutationBeforePlan(event, monitors: monitors)
+            let existingEntry = event.token.flatMap { model.entry(for: $0) }
+            let normalizedEvent = EventNormalizer.normalize(
+                event: event,
+                existingEntry: existingEntry,
+                monitors: monitors
+            )
+            let reducerSnapshot = snapshot()
+            let plan = StateReducer.reduce(
+                event: normalizedEvent,
+                existingEntry: existingEntry,
+                currentSnapshot: reducerSnapshot,
+                monitors: monitors,
+                windowExistedBeforeMutation: windowExistedBeforeMutation
+            )
+            var resolvedPlan = resolvePlan(plan, normalizedEvent.token, reducerSnapshot)
+            applyHostedFamilyEvents(familyEvents, monitors: monitors, snapshot: snapshot, plan: &resolvedPlan)
+            applyWindowRemovalAfterPlan(event, monitors: monitors)
+
+            var committedSnapshot = resolvedPlan.mutatesRuntimeState || event.mutatesSnapshotAfterPlan || !familyEvents
+                .isEmpty
+                ? snapshot()
+                : reducerSnapshot
+            completeSnapshot(&committedSnapshot)
+            let transaction = trace.recordTransaction(
+                event: event,
+                normalizedEvent: normalizedEvent,
+                resolvedPlan: resolvedPlan,
+                committedSnapshot: committedSnapshot,
+                validateInvariants: isOutermost
+            )
+            if let observer = pendingScriptWindowState, !windowExistedBeforeMutation, case .windowAdmitted = event {
+                observer.discardFirstAdmissionChanges(event.token)
+            }
+            if scriptWindowMoveObserver != nil, let moves = pendingWindowMoves {
+                publishMoves(transaction, in: moves, depth: commitDepth, wasTracked: windowExistedBeforeMutation)
+            }
+            return transaction
+        }
+    }
+
+    func inCommitFrame<Result>(_ event: WMEvent, _ body: (_ isOutermost: Bool) -> Result) -> Result {
         commitDepth += 1
         pushEngineSanction()
         let previousCommitEvent = currentCommitEvent
@@ -60,55 +125,13 @@ final class WorldStore {
             commitDepth -= 1
             pushEngineSanction()
             currentCommitEvent = previousCommitEvent
+            if let observer = pendingScriptWindowState, commitDepth == 0 {
+                pendingScriptWindowState = nil
+                observer.publishSettledWindowStates()
+            }
         }
         seq &+= 1
-
-        let windowExistedBeforeMutation = if case .windowAdmitted = event {
-            event.token.flatMap { model.entry(for: $0) } != nil
-        } else {
-            false
-        }
-        preMutate()
-        let familyEvents = hostedFamilyEvents(for: event, monitors: monitors)
-        applyWindowMutationBeforePlan(event, monitors: monitors)
-        let existingEntry = event.token.flatMap { model.entry(for: $0) }
-        let normalizedEvent = EventNormalizer.normalize(
-            event: event,
-            existingEntry: existingEntry,
-            monitors: monitors
-        )
-        let reducerSnapshot = snapshot()
-        let plan = StateReducer.reduce(
-            event: normalizedEvent,
-            existingEntry: existingEntry,
-            currentSnapshot: reducerSnapshot,
-            monitors: monitors,
-            windowExistedBeforeMutation: windowExistedBeforeMutation
-        )
-        var resolvedPlan = resolvePlan(plan, normalizedEvent.token, reducerSnapshot)
-        applyHostedFamilyEvents(familyEvents, monitors: monitors, snapshot: snapshot, plan: &resolvedPlan)
-        applyWindowRemovalAfterPlan(event, monitors: monitors)
-
-        var committedSnapshot = resolvedPlan.mutatesRuntimeState || event.mutatesSnapshotAfterPlan || !familyEvents
-            .isEmpty
-            ? snapshot()
-            : reducerSnapshot
-        completeSnapshot(&committedSnapshot)
-        return trace.recordTransaction(
-            event: event,
-            normalizedEvent: normalizedEvent,
-            resolvedPlan: resolvedPlan,
-            committedSnapshot: committedSnapshot,
-            validateInvariants: commitDepth == 1
-        )
-    }
-
-    func traceRecords() -> [ReconcileTraceRecord] {
-        trace.snapshot()
-    }
-
-    func invariantViolationCountsDump() -> String {
-        trace.invariantViolationCountsDump()
+        return body(commitDepth == 1)
     }
 
     func noteInvalidation(workspaceId: WorkspaceDescriptor.ID?, domains: InvalidationDomain) {
@@ -137,18 +160,6 @@ final class WorldStore {
         broadcastMarks.merged(with: workspaceMarks[workspaceId] ?? InvalidationMarks())
     }
 
-    func isSeqCurrent(
-        _ plannedSeq: UInt64,
-        for workspaceId: WorkspaceDescriptor.ID,
-        domains: InvalidationDomain
-    ) -> Bool {
-        invalidationMarks(for: workspaceId).isCurrent(plannedSeq, domains: domains)
-    }
-
-    func isSeqEpochCurrent(_ plannedSeq: UInt64, domains: InvalidationDomain) -> Bool {
-        epochMarks.isCurrent(plannedSeq, domains: domains)
-    }
-
     func removeInvalidationMarks<S: Sequence>(for workspaceIds: S) where S.Element == WorkspaceDescriptor.ID {
         for workspaceId in workspaceIds {
             workspaceMarks.removeValue(forKey: workspaceId)
@@ -175,6 +186,10 @@ final class WorldStore {
         case .windowRekeyed:
             applyWindowRekey(event)
 
+        case let .nativeFullscreenTransition(token, _, _, _, _):
+            niriEngine?.discardInitialPlacement(for: token)
+            fallthrough
+
         case .topLevelInventoryObserved,
              .floatingGeometryUpdated,
              .hostedWindowGeometryObserved,
@@ -183,7 +198,6 @@ final class WorldStore {
              .niriPlacementsResolved,
              .dwindlePlacementsResolved,
              .hiddenStateChanged,
-             .nativeFullscreenTransition,
              .managedReplacementMetadataChanged:
             model.applyFieldMutation(event, monitors: monitors)
 
@@ -283,11 +297,7 @@ final class WorldStore {
             lifetimeAuthority: lifetimeAuthority,
             managedReplacementMetadata: metadata
         )
-        reconcileNiriMembership(
-            for: token,
-            keeping: mode == .tiling ? workspaceId : nil,
-            monitors: monitors
-        )
+        reconcileNiriMembership(for: token, keeping: mode == .tiling ? workspaceId : nil, monitors: monitors)
         refreshProjectionExclusions(in: [workspaceId])
     }
 
@@ -323,19 +333,25 @@ final class WorldStore {
         spaceTopology.windowSpace.removeValue(forKey: token.windowId)
         reconcileNiriMembership(for: token, keeping: nil, monitors: monitors)
     }
-
-    func assertInCommit(_ operation: StaticString) {
-        assert(commitDepth > 0, "\(operation) must run inside WorldStore.commit")
-    }
 }
 
 extension WorldStore {
+    func configVisibleMonitorID(for workspace: WorkspaceDescriptor.ID) -> Monitor.ID? {
+        ConfigScriptCatalogMonitor.visibleID(for: workspace, in: &monitorSessions)
+    }
+
+    func readConfigWindow<Result>(_ token: WindowToken, _ read: (borrowing WindowState) -> Result) -> Result? {
+        model.withEntry(token, read)
+    }
+
+    func configWindow(for token: WindowToken, withoutMetadata: Bool = false) -> ConfigScriptWindowIdentity? {
+        model.configWindow(for: token, withoutMetadata: withoutMetadata)
+    }
+
     func appVisibilityGeneration(for pid: pid_t) -> UInt64 {
         appVisibilityGenerationByPID[pid] ?? 0
     }
-}
 
-extension WorldStore {
     func applyMonitorSessions(_ sessions: [Monitor.ID: MonitorSession]) {
         assertInCommit("applyMonitorSessions")
         monitorSessions = sessions
@@ -361,11 +377,12 @@ extension WorldStore {
         model.setRestoreIntent(intent, for: token)
     }
 
-    func updateWorkspace(
-        for token: WindowToken,
-        workspace: WorkspaceDescriptor.ID,
-        monitors: [Monitor]
-    ) {
+    func assignNiriBatchWorkspace(_ workspace: WorkspaceDescriptor.ID, to token: WindowToken) {
+        assertInCommit("assignNiriBatchWorkspace")
+        model.updateWorkspace(for: token, workspace: workspace)
+    }
+
+    func updateWorkspace(for token: WindowToken, workspace: WorkspaceDescriptor.ID, monitors: [Monitor]) {
         assertInCommit("updateWorkspace")
         model.updateWorkspace(for: token, workspace: workspace)
         reconcileNiriMembership(
@@ -398,6 +415,7 @@ extension WorldStore {
             to: focusSession,
             event: currentCommitEvent
         )
+        discardFullSpanViewportRestore(whenChangingFocusTo: focusSession)
         focus = focusSession
     }
 
@@ -449,27 +467,7 @@ extension WorldStore {
         for token: WindowToken,
         monitors: [Monitor]
     ) -> Bool {
-        guard let entry = model.entry(for: token) else { return false }
-        var restoreIntent = StateReducer.restoreIntent(for: entry, monitors: monitors)
-        restoreIntent.niriPlacement = placement
-        if detached {
-            restoreIntent.detachedNiriContainerSizingState = NiriContainerSizingState(
-                width: placement.column.width,
-                presetWidthIndex: placement.column.presetWidthIndex,
-                isFullWidth: placement.column.isFullWidth,
-                savedWidth: placement.column.savedWidth,
-                hasManualSingleWindowWidthOverride: placement.column.hasManualSingleWindowWidthOverride,
-                height: placement.column.height,
-                isFullHeight: placement.column.isFullHeight,
-                savedHeight: placement.column.savedHeight,
-                hasManualSingleWindowHeightOverride: placement.column.hasManualSingleWindowHeightOverride
-            )
-        } else {
-            restoreIntent.detachedNiriContainerSizingState = nil
-        }
-        guard entry.restoreIntent != restoreIntent else { return false }
-        model.setRestoreIntent(restoreIntent, for: token)
-        return true
+        model.storeNiriPlacement(placement, detached: detached, for: token, monitors: monitors)
     }
 
     func installDwindleEngine(_ engine: DwindleLayoutEngine?) {
@@ -481,7 +479,8 @@ extension WorldStore {
         assertInCommit("applyViewportPlan")
         switch viewportPlan {
         case let .set(workspaceId, state):
-            viewports[workspaceId] = state
+            let previous = viewports.updateValue(state, forKey: workspaceId)
+            if previous?.selectedNodeId != state.selectedNodeId { discardFullSpanViewportRestore(in: workspaceId) }
         case let .remove(workspaceIds):
             for workspaceId in workspaceIds {
                 viewports.removeValue(forKey: workspaceId)

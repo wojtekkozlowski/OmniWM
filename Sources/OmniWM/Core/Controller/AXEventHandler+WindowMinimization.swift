@@ -5,10 +5,13 @@ import ApplicationServices
 import Foundation
 
 extension AXEventHandler {
-    func handleWindowMinimized(pid: pid_t, axRef: AXWindowRef, minimized: Bool) {
+    func handleWindowMinimized(pid: pid_t, axRef: AXWindowRef, minimized: Bool, sequence: UInt64 = 0) {
         guard let controller else { return }
         let token = canonicalObservedWindowToken(pid: pid, axRef: axRef)
-        guard let entry = controller.workspaceManager.entry(for: token) else {
+        let entry = controller.workspaceManager.entry(for: token)
+        guard let entry, let entryAXRef = entry.axRef, CFEqual(entryAXRef.element, axRef.element) else {
+            recordPendingRebindMinimization(axRef: axRef, isMinimized: minimized, sequence: sequence)
+            guard entry == nil else { return }
             if minimized {
                 controller.workspaceManager.clearExternalFocusIdentity(matching: token)
             }
@@ -18,11 +21,25 @@ extension AXEventHandler {
             }
             return
         }
-        guard let entryAXRef = entry.axRef, CFEqual(entryAXRef.element, axRef.element) else { return }
         updateWindowMinimizedState(minimized, token: token)
+        if !minimized, entry.mode == .floating {
+            requestTargetedFullRescan(for: [pid])
+        }
         if !minimized, frontmostApplicationPIDProvider() == pid {
             handleAppActivation(pid: pid, source: .focusedWindowChanged)
         }
+    }
+
+    private func recordPendingRebindMinimization(axRef: AXWindowRef, isMinimized: Bool, sequence: UInt64) {
+        guard let windowId = UInt32(exactly: axRef.windowId),
+              var state = admissionRetryStateByWindowId[windowId],
+              case .running = state.executionPhase,
+              !state.identityRebindTargetDestroyed,
+              case let .identityRebind(_, target, .some, _, _, _) = state.trigger,
+              sameAXWindowIdentity(target.axRef, axRef)
+        else { return }
+        state.rebindMinimization = WindowMinimizationObservation(isMinimized: isMinimized, sequence: sequence)
+        admissionRetryStateByWindowId[windowId] = state
     }
 
     @discardableResult
@@ -51,11 +68,18 @@ extension AXEventHandler {
         requestRefresh: Bool = true
     ) -> Bool {
         guard let controller,
-              let entry = controller.workspaceManager.entry(for: token),
+              let observed = controller.workspaceManager.withEntry(token, {
+                  (isMinimized: $0.observedState.isMinimized, isNativeFullscreen: $0.observedState.isNativeFullscreen)
+              }),
               !withdrawn || (!controller.workspaceManager.isAppHidden(token)
-                  && !entry.observedState.isMinimized && !entry.observedState.isNativeFullscreen),
+                  && !observed.isMinimized && !observed.isNativeFullscreen),
               controller.workspaceManager.setWindowNativeWithdrawn(withdrawn, token: token, source: source)
         else { return false }
+        if withdrawn, controller.workspaceManager.hiddenState(for: token) != nil,
+           !focusLossRescans.heldByWindowId.values.contains(where: { $0.appPIDs.contains(token.pid) })
+        {
+            requestTargetedFullRescan(for: [token.pid])
+        }
         refreshWindowNativeSuppression(
             token: token,
             reason: withdrawn ? .windowWithdrawn : .windowReopened,
@@ -78,9 +102,16 @@ extension AXEventHandler {
                 _ = controller.cancelManagedFocusRequest(request)
             }
             controller.intentLedger.discardPendingFocus(token)
-            controller.layoutRefreshController.cancelActiveAnimations(for: entry.workspaceId)
+            let slideAlreadyPlanned = controller.isNiriStrip(entry.workspaceId)
+                && controller.niriLayoutHandler.laidOutExclusions[entry.workspaceId]?.contains(token) == true
+            if !slideAlreadyPlanned {
+                controller.layoutRefreshController.cancelActiveAnimations(for: entry.workspaceId)
+            }
         }
         if entry.axRef != nil { controller.axManager.setWindowNativeSuppressed(suppressed, token: token) }
+        if requestRefresh, !suppressed {
+            controller.reconcileDisplayableScratchpadMember(token)
+        }
         controller.mouseEventHandler.handleAppVisibilityChanged()
         controller.windowActionHandler.refreshOverviewProjection(affectedWorkspaceIds: [entry.workspaceId])
         if requestRefresh {

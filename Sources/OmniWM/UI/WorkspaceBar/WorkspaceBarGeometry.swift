@@ -124,6 +124,9 @@ struct WorkspaceBarGeometry: Equatable {
     }
 
     func zones(frame: CGRect, monitor: Monitor, resolved: ResolvedBarSettings) -> WorkspaceBarZones? {
+        if resolved.notchMode == .fillLeftOfNotch {
+            return WorkspaceBarZones(notch: nil, mode: .off)
+        }
         guard resolved.fullWidth else { return nil }
         let notch = effectivePosition == .overlappingMenuBar && monitor.hasNotch ? monitor.notchRange : nil
         return WorkspaceBarZones(
@@ -143,7 +146,7 @@ struct WorkspaceBarGeometry: Equatable {
             )
         }
         let overMenuBar = effectivePosition == .overlappingMenuBar
-        let span = overMenuBar ? monitor.frame : visible
+        let span = overMenuBar || resolved.fullWidthIgnoresDock ? monitor.frame : visible
         return CGRect(
             x: span.minX,
             y: overMenuBar

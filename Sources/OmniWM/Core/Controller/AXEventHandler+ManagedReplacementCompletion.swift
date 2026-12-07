@@ -11,6 +11,7 @@ extension AXEventHandler {
         identity: AXManagedWindowIdentity,
         windowId: UInt32,
         candidate: ManagedReplacementCandidateFacts,
+        readOnlyAdmissionFrame: CGRect? = nil,
         admissionHints: ManagedWindowAdmissionHints? = nil,
         sizeConstraints: WindowSizeConstraints? = nil
     ) -> Bool {
@@ -23,7 +24,8 @@ extension AXEventHandler {
             bundleId: bundleId,
             workspaceId: match.workspaceId,
             mode: mode,
-            facts: facts
+            facts: facts,
+            readOnlyAdmissionFrame: readOnlyAdmissionFrame
         )
         let rebindResult = rekeyManagedWindowIdentity(
             from: match.token,
@@ -115,7 +117,7 @@ extension AXEventHandler {
         if case .pending = result,
            destroy.candidate.evidence == .windowClosed,
            let state = admissionRetryStateByWindowId[create.candidate.windowId],
-           case let .identityRebind(oldWindow, newWindow, _, _, _) = state.trigger,
+           case let .identityRebind(oldWindow, newWindow, _, _, _, _) = state.trigger,
            oldWindow.token == destroy.candidate.token,
            newWindow.token == create.candidate.token
         {
@@ -206,6 +208,7 @@ extension AXEventHandler {
             axRef: create.axRef,
             managedReplacementMetadata: create.replacementMetadata,
             admissionHints: create.admissionHints,
+            minimizedAttribute: create.isMinimized,
             preparedSubscriptionRetainContribution: 1,
             focusedAdmissionContinuation: focusedAdmissionContinuation
         )

@@ -144,9 +144,9 @@ extension WorkspaceManager {
             return remembered
         }
 
-        return windowQueries.firstWindow(in: workspaceId, mode: .tiling) {
+        return windowQueries.firstToken(in: workspaceId, mode: .tiling) {
             isFocusResolutionEligible($0, in: workspaceId, mode: .tiling)
-        }?.token
+        }
     }
 
     func resolveWorkspaceFocusToken(in workspaceId: WorkspaceDescriptor.ID) -> WindowToken? {
@@ -181,9 +181,9 @@ extension WorkspaceManager {
         ) {
             return confirmed
         }
-        return windowQueries.firstWindow(in: workspaceId, mode: .floating) {
+        return windowQueries.firstToken(in: workspaceId, mode: .floating) {
             isFocusResolutionEligible($0, in: workspaceId, mode: .floating)
-        }?.token
+        }
     }
 
     @discardableResult
@@ -196,6 +196,11 @@ extension WorkspaceManager {
             return token
         }
 
+        clearWorkspaceFocus(in: workspaceId)
+        return nil
+    }
+
+    func clearWorkspaceFocus(in workspaceId: WorkspaceDescriptor.ID) {
         let focus = focusSessionSnapshot
         let clearsPending = focus.pendingManagedFocus != .empty
             && focus.pendingManagedFocus.workspaceId == workspaceId
@@ -205,8 +210,6 @@ extension WorkspaceManager {
         {
             notifySessionStateChanged()
         }
-
-        return nil
     }
 
     var suppressedFocusToken: WindowToken? {

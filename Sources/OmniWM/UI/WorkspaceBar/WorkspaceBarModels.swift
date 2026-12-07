@@ -20,6 +20,12 @@ struct WorkspaceBarItem: Identifiable, Equatable {
 struct WorkspaceBarProjection: Equatable {
     let items: [WorkspaceBarItem]
     let scratchpads: [WorkspaceBarScratchpadItem]
+    var layoutWindowTargets = false
+}
+
+struct WorkspaceBarColumnMembership: Equatable, Sendable {
+    let index: Int
+    let isActiveTab: Bool
 }
 
 struct WorkspaceBarWindowItem: Identifiable, Equatable, @unchecked Sendable {
@@ -33,6 +39,7 @@ struct WorkspaceBarWindowItem: Identifiable, Equatable, @unchecked Sendable {
     let windowCount: Int
     let hiddenWindowCount: Int
     let allWindows: [WorkspaceBarWindowInfo]
+    var column: WorkspaceBarColumnMembership?
 
     var isAppHidden: Bool {
         hiddenWindowCount == windowCount
@@ -49,6 +56,7 @@ struct WorkspaceBarWindowItem: Identifiable, Equatable, @unchecked Sendable {
             && lhs.windowCount == rhs.windowCount
             && lhs.hiddenWindowCount == rhs.hiddenWindowCount
             && lhs.allWindows == rhs.allWindows
+            && lhs.column == rhs.column
     }
 }
 
@@ -124,6 +132,8 @@ struct WorkspaceBarShellWidget: Identifiable, Equatable {
     let lane: ShellLane
     var island = WorkspaceBarIslandSlice.all
     var failure: ShellWidgetFailure?
+    var priority = Int.max
+    var stops: [CGFloat]?
 }
 
 struct ShellWidgetFailure: Equatable {

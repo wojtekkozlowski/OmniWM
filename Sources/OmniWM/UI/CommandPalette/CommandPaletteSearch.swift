@@ -5,7 +5,6 @@ import AppKit
 import ApplicationServices
 import Carbon
 import Observation
-import SwiftUI
 
 @MainActor
 enum CommandPaletteSearch {
@@ -171,6 +170,16 @@ enum CommandPaletteSearch {
         .map(\.0)
     }
 
+    static func observeCommandItems(
+        from wmController: WMController, update: @escaping @MainActor ([CommandPaletteCommandItem]) -> Void
+    ) {
+        update(buildCommandItems(from: wmController))
+        wmController.configScript?.onCommandsChanged = { [weak wmController] in
+            guard let wmController else { return }
+            update(buildCommandItems(from: wmController))
+        }
+    }
+
     static func buildCommandItems(from wmController: WMController) -> [CommandPaletteCommandItem] {
         let layoutType = wmController.activeWorkspace().map {
             wmController.settings.workspaces.layoutType(for: $0.name)
@@ -184,8 +193,12 @@ enum CommandPaletteSearch {
         let appSpecs = apps.flatMap { app in
             [false, true].compactMap { ActionCatalog.shellAppSpec(appID: app.id, title: app.title, newWindow: $0) }
         }
-        return (ActionCatalog.allSpecs() + appSpecs).filter {
-            wmController.settings.isCommandFeatureEnabled($0.command)
+        var specs = ActionCatalog.allSpecs() + appSpecs
+        for command in wmController.configScript?.acceptedCommands ?? [] {
+            specs.append(command.paletteSpec)
+        }
+        return specs.filter {
+            !$0.command.isPresentationLocal && wmController.settings.isCommandFeatureEnabled($0.command)
         }.map { spec in
             let trigger = spec.visibility == .unassignable ? nil : triggersByID[spec.id]
             let hasShortcut = trigger?.isUnassigned == false
@@ -294,10 +307,13 @@ enum CommandPaletteSearch {
                 handle: handle,
                 title: presentation.title ?? "",
                 appName: presentation.name ?? String(localized: "Unknown"),
-                appIcon: presentation.icon,
                 workspaceName: workspaceName,
                 isAppHidden: wmController.workspaceManager.isAppHidden(pid: entry.pid),
-                markNames: wmController.windowMarkRegistry.names(for: entry.token)
+                markNames: wmController.windowMarkRegistry.names(for: entry.token),
+                bundleIdentifier: entry.target.hostedMetadata == nil
+                    ? wmController.appInfoCache.bundleId(for: entry.pid)
+                    : nil,
+                hostedSymbol: entry.target.hostedMetadata?.icon
             ))
         }
 
@@ -311,6 +327,16 @@ enum CommandPaletteSearch {
             focusRecencyOrder: wmController.workspaceManager.windowFocusRecencyOrder,
             confirmedFocusToken: wmController.workspaceManager.selectedManagedToken,
             focusedWindowToken: focusedWindowToken
+        )
+    }
+}
+
+extension ConfigScriptNamedCommand {
+    fileprivate var paletteSpec: ActionSpec {
+        ActionSpec(
+            id: "scriptCommand." + name, command: .configFunction(function), title: name, localizedTitle: name,
+            keywords: [], category: .script, visibility: .unassignable, layoutCompatibility: .shared,
+            defaultBinding: .unassigned, ipcCommandName: nil
         )
     }
 }

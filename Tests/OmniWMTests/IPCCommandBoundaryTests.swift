@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 import OmniWMIPC
 import XCTest
 
@@ -158,12 +159,17 @@ final class IPCCommandBoundaryTests: XCTestCase {
         case .workspaceNumber,
              .columnIndex,
              .windowIndex,
-             .scratchpadIndex:
+             .scratchpadIndex,
+             .visibleContainerCount:
             .integer(1)
         case .layout:
             .layout(.niri)
         case .paletteMode:
             .paletteMode(.clipboard)
+        case .switcherDirection:
+            .switcherDirection(.next)
+        case .switcherScope:
+            .switcherScope(.allWorkspaces)
         case .resizeAxis:
             .resizeAxis(.horizontal)
         case .resizeOperation:

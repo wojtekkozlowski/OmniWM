@@ -25,10 +25,15 @@ import XCTest
             let geometry = config.resolvedGeometry(for: target, scale: screen.backingScaleFactor)
             let panel = try XCTUnwrap(BorderLayerPanel(frame: geometry.surfaceFrame))
             defer { panel.close() }
+            let radii = WindowCornerRadii(topLeft: 0, topRight: 16, bottomLeft: 48, bottomRight: 32)
+            let color = NSColor.red.cgColor
             panel.updateBorder(
-                geometry: geometry.localized(),
-                cornerRadii: WindowCornerRadii(topLeft: 0, topRight: 16, bottomLeft: 48, bottomRight: 32),
-                color: NSColor.red.cgColor, scale: screen.backingScaleFactor
+                geometry: geometry.localized(), cornerRadii: radii,
+                color: color, scale: screen.backingScaleFactor
+            )
+            panel.updateEffects(
+                geometry: geometry.localized(), cornerRadii: radii,
+                config: config, baseColor: color, scale: screen.backingScaleFactor
             )
             panel.applyFrame(targetFrame: geometry.targetFrame, surfaceFrame: geometry.surfaceFrame)
             panel.orderBack(nil)
@@ -86,8 +91,8 @@ import XCTest
                 )
             )
             settings.borders.glow = BorderGlow(enabled: true, radius: 8, opacity: 0.25)
-            settings.appearanceMode = .light
-            controller.applyCurrentAppearanceMode()
+            app.appearance = NSAppearance(named: .aqua)
+            controller.applyCurrentAppearance()
             XCTAssertFalse(controller.borderUsesDarkAppearance)
             let config = BorderConfig.from(settings: settings, isDark: controller.borderUsesDarkAppearance)
             let target = CGRect(
@@ -97,6 +102,9 @@ import XCTest
             let movedGeometry = config.resolvedGeometry(for: target.offsetBy(dx: 0.5, dy: 0.5), scale: 2)
             let panel = try XCTUnwrap(BorderLayerPanel(frame: geometry.surfaceFrame))
             defer { panel.close() }
+            guard BorderLayerPanel.nativeRimFollowsWindowCorners, panel.usesNativeRim else {
+                throw MissingTestPrerequisite("The gradient/glow compositor check compares against the native rim")
+            }
             panel.orderBack(nil)
 
             for radius: CGFloat in [0, 24] {
@@ -130,8 +138,8 @@ import XCTest
                 )
             }
 
-            settings.appearanceMode = .dark
-            controller.applyCurrentAppearanceMode()
+            app.appearance = NSAppearance(named: .darkAqua)
+            controller.applyCurrentAppearance()
             XCTAssertTrue(controller.borderUsesDarkAppearance)
             let darkConfig = BorderConfig.from(settings: settings, isDark: controller.borderUsesDarkAppearance)
             configure(panel, geometry: movedGeometry, radii: WindowCornerRadii(uniform: 24), config: darkConfig)

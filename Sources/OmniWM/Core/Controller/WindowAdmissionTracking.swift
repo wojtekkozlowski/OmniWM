@@ -3,33 +3,141 @@
 
 import AppKit
 import Foundation
+#if OMNIWM_SCRIPT_ARC_AUDIT
+    import ScriptARCCounters
+#endif
 
 extension AXEventHandler {
-    func trackPreparedCreate(_ candidate: PreparedCreate) {
+    private struct InitialPlacementAdmission {
+        var decision: InitialWindowPlacement?
+        var monitorId: Monitor.ID?
+    }
+
+    func trackPreparedCreate(_ candidate: PreparedCreate, countsAsFocused: Bool = false) {
         defer { releasePreparedWindowSubscription(candidate.windowId) }
         guard let controller else { return }
         discardCreatePlacementContext(windowId: candidate.windowId)
+        #if OMNIWM_SCRIPT_ARC_AUDIT
+            script_arc_placement_external_begin(3)
+        #endif
         let axPid = AXWindowService.processIdentifier(candidate.axRef)
+        #if OMNIWM_SCRIPT_ARC_AUDIT
+            script_arc_placement_external_end()
+        #endif
+        var placement = InitialPlacementAdmission()
+        if let context = candidate.initialPlacementContext {
+            placement.decision = controller.initialPlacement(
+                for: candidate.token, metadata: candidate.replacementMetadata,
+                context: context, resolvedMonitorId: &placement.monitorId
+            )
+        }
         recordNiriCreateFocusTrace(
             .init(
                 kind: .candidateTracked(
                     token: candidate.token,
                     axPid: axPid,
-                    workspaceId: candidate.workspaceId
+                    workspaceId: placement.decision?.workspaceId ?? candidate.workspaceId
                 )
             )
         )
 
-        guard let trackedEntry = admitPreparedCreate(candidate, axPid: axPid, controller: controller) else { return }
-        let floatingTargetFrame = floatingCreateTarget(candidate, entry: trackedEntry, controller: controller)
+        let joinArrival = scratchpadArrival(for: candidate, countsAsFocused: countsAsFocused, controller: controller)
+        let admittedMode = joinArrival == nil ? candidate.mode : .floating
+        guard let trackedEntry = admitPreparedCreate(
+            candidate, mode: admittedMode, axPid: axPid,
+            placement: placement, controller: controller
+        ) else { return }
+        var floatingTargetFrame = floatingCreateTarget(candidate, entry: trackedEntry, controller: controller)
+        if let joinArrival, joinScratchpadOnCreate(candidate, arrival: joinArrival, controller: controller) {
+            floatingTargetFrame = nil
+        }
         bindPreparedCreate(trackedEntry, floatingTargetFrame: floatingTargetFrame, controller: controller)
+        let relayoutWorkspaceId = joinArrival == nil
+            ? trackedEntry.workspaceId
+            : controller.workspaceManager.workspace(for: trackedEntry.token) ?? trackedEntry.workspaceId
         controller.layoutRefreshController.requestRelayout(
             reason: .axWindowCreated,
-            affectedWorkspaceIds: [trackedEntry.workspaceId],
+            affectedWorkspaceIds: [relayoutWorkspaceId],
             suppressWindowActivation: false
         )
         scheduleWindowRuleReevaluationIfNeeded(targets: [.pid(trackedEntry.pid)])
         finishAdmissionRetryAfterTracking(windowId: candidate.windowId)
+    }
+
+    private func joinScratchpadOnCreate(
+        _ candidate: PreparedCreate,
+        arrival: ScratchpadJoinArrival,
+        controller: WMController
+    ) -> Bool {
+        guard let scratchpadAdmission = candidate.scratchpadAdmission else { return false }
+        controller.joinScratchpadOnAdmission(
+            candidate.token,
+            scratchpadAdmission,
+            observedFrame: candidate.observedFrame,
+            appFullscreen: candidate.appFullscreen,
+            arrival: arrival
+        )
+        guard let joinedEntry = controller.workspaceManager.entry(for: candidate.token) else { return true }
+        if joinedEntry.hiddenState?.isScratchpad == true, !controller.axManager.hasContext(for: candidate.token.pid) {
+            scheduleScratchpadParkAfterContextWarmup(candidate.token)
+        }
+        return joinedEntry.hiddenState != nil || joinedEntry.mode != .floating
+    }
+
+    private func scheduleScratchpadParkAfterContextWarmup(_ token: WindowToken) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.warmAXContextIfNeeded(for: token.pid)
+            guard let controller = self.controller,
+                  controller.hasStartedServices,
+                  controller.axManager.hasContext(for: token.pid)
+            else {
+                return
+            }
+            controller.reissueScratchpadAdmissionPark(token)
+        }
+    }
+
+    private func scratchpadArrival(
+        for candidate: PreparedCreate,
+        countsAsFocused: Bool,
+        controller: WMController
+    ) -> ScratchpadJoinArrival? {
+        guard let scratchpadAdmission = candidate.scratchpadAdmission,
+              controller.workspaceManager.entry(for: candidate.token) == nil
+        else {
+            return nil
+        }
+        return scratchpadJoinArrival(
+            candidate.token,
+            in: scratchpadAdmission.index,
+            canCountAsFocused: candidate.isMinimized != true && !candidate.appFullscreen,
+            countsAsFocused: countsAsFocused
+        )
+    }
+
+    func scratchpadJoinArrival(
+        _ token: WindowToken,
+        in index: ScratchpadIndex,
+        canCountAsFocused: Bool,
+        countsAsFocused: Bool = false
+    ) -> ScratchpadJoinArrival {
+        guard let controller else { return .quiet(previousFocusToken: nil) }
+        let quiet = ScratchpadJoinArrival.quiet(previousFocusToken: controller.workspaceManager.selectedManagedToken)
+        if controller.workspaceManager.revealedScratchpadIndex() == index { return .intoRevealedSlot }
+        guard canCountAsFocused else { return quiet }
+        return countsAsFocused || createCountsAsFocused(token, controller: controller) ? .focused : quiet
+    }
+
+    private func createCountsAsFocused(_ token: WindowToken, controller: WMController) -> Bool {
+        if controller.workspaceManager.nativeFocusOwner.externalToken == token { return true }
+        guard frontmostApplicationPIDProvider() == token.pid else { return false }
+        let focusedToken = if let provider = controller.commandHandler.frontmostFocusedWindowTokenProvider {
+            provider()
+        } else {
+            focusedWindowToken(for: token.pid)
+        }
+        return focusedToken == token
     }
 
     private func shouldApplyFloatingCreateFrameImmediately(
@@ -44,6 +152,9 @@ extension AXEventHandler {
     }
 
     private func scheduleAXContextWarmup(for pid: pid_t) {
+        #if OMNIWM_SCRIPT_ARC_AUDIT
+            script_arc_placement_warmup()
+        #endif
         Task { @MainActor [weak self] in
             await self?.warmAXContextIfNeeded(for: pid)
         }
@@ -146,11 +257,14 @@ extension AXEventHandler {
 
     private func admitPreparedCreate(
         _ candidate: PreparedCreate,
+        mode: TrackedWindowMode,
         axPid: pid_t?,
+        placement: borrowing InitialPlacementAdmission,
         controller: WMController
     ) -> WindowState? {
         let isMinimized = controller.workspaceManager.entry(for: candidate.token)?.observedState.isMinimized
             ?? candidate.isMinimized
+            ?? false
         if isMinimized {
             controller.axManager.setWindowNativeSuppressed(true, token: candidate.token)
         }
@@ -159,13 +273,14 @@ extension AXEventHandler {
             pid: candidate.token.pid,
             windowId: candidate.token.windowId,
             to: candidate.workspaceId,
-            mode: candidate.mode,
+            mode: mode,
             ruleEffects: candidate.ruleEffects,
             admissionHints: candidate.admissionHints,
             lifetimeAuthority: .directLifecycle,
             allowsNativeFocusAdoption: !candidate.appFullscreen && !isMinimized,
             isMinimized: isMinimized,
-            managedReplacementMetadata: candidate.replacementMetadata
+            managedReplacementMetadata: candidate.replacementMetadata,
+            initialPlacement: placement.decision, resolvedMonitorId: placement.monitorId
         )
         guard let trackedEntry = controller.workspaceManager.entry(for: trackedToken) else {
             handleDisappearedCreate(candidate, axPid: axPid)
@@ -197,7 +312,8 @@ extension AXEventHandler {
     ) -> CGRect? {
         var floatingTargetFrame: CGRect?
         if entry.mode == .floating, !entry.observedState.isNativeSuppressed {
-            let observedFrame = AXWindowService.framePreferFast(candidate.axRef)
+            let observedFrame = candidate.observedFrame
+                ?? AXWindowService.framePreferFast(candidate.axRef)
                 ?? (try? AXWindowService.frame(candidate.axRef))
             let preferredMonitor = controller.workspaceManager.monitor(for: entry.workspaceId)
 

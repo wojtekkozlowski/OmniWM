@@ -5,7 +5,6 @@ import AppKit
 import ApplicationServices
 import Carbon
 import Observation
-import SwiftUI
 
 private enum CommandPaletteFocusSignal {
     static let name = Notification.Name("OmniWM.CommandPalette.FocusChanged")
@@ -37,6 +36,8 @@ private func commandPaletteFocusedWindowChangedCallback(
 final class CommandPaletteActionExecutor {
     private enum CommandFailure {
         case targetUnavailable
+        case scriptCommandUnavailable
+        case renameNeedsConfiguredWorkspace
         case focusNotRestored
         case focusTimedOut
         case focusInterrupted
@@ -46,6 +47,10 @@ final class CommandPaletteActionExecutor {
             switch self {
             case .targetUnavailable:
                 String(localized: "The original app is no longer available.")
+            case .scriptCommandUnavailable:
+                String(localized: "This script command is no longer available.")
+            case .renameNeedsConfiguredWorkspace:
+                String(localized: "Only configured workspaces can be renamed.")
             case .focusNotRestored:
                 String(localized: "The original app could not be focused.")
             case .focusTimedOut:
@@ -189,7 +194,7 @@ final class CommandPaletteActionExecutor {
                   let target,
                   !environment.isLockScreenActive(wmController),
                   environment.isAccessibilityTrusted(),
-                  !environment.isSecureInputActive()
+                  !(environment.isSecureInputActive() && wmController.settings.pausePalettePasteDuringSecureInput)
             else {
                 return
             }
@@ -244,7 +249,7 @@ extension CommandPaletteActionExecutor {
               target.app.processIdentifier != environment.ownProcessIdentifier()
         else {
             cancelPendingCommand()
-            reportCommandResult(environment.performCommand(controller, command))
+            reportCommandResult(environment.performCommand(controller, command), for: command)
             return
         }
         beginFocusedAction(
@@ -440,11 +445,11 @@ extension CommandPaletteActionExecutor {
         cancelPendingCommand()
         switch pendingAction.action {
         case let .command(controller, command):
-            reportCommandResult(environment.performCommand(controller, command))
+            reportCommandResult(environment.performCommand(controller, command), for: command)
         case let .paste(controller):
             guard !environment.isLockScreenActive(controller),
                   environment.isAccessibilityTrusted(),
-                  !environment.isSecureInputActive()
+                  !(environment.isSecureInputActive() && controller.settings.pausePalettePasteDuringSecureInput)
             else {
                 return
             }
@@ -452,9 +457,21 @@ extension CommandPaletteActionExecutor {
         }
     }
 
-    private func reportCommandResult(_ result: ExternalCommandResult) {
-        guard result != .executed, result != .noChange else { return }
-        reportCommandFailure(.execution(result))
+    private func reportCommandResult(_ result: ExternalCommandResult, for command: HotkeyCommand) {
+        switch (result, command) {
+        case (.executed, _),
+             (.noChange, _),
+             (.notFound, .workspace),
+             (.notFound, .monitorFocus),
+             (.workspaceStateConflict, .workspace(.moveToSlot)):
+            return
+        case (.notFound, .configFunction):
+            reportCommandFailure(.scriptCommandUnavailable)
+        case (.notFound, .renameWorkspace):
+            reportCommandFailure(.renameNeedsConfiguredWorkspace)
+        default:
+            reportCommandFailure(.execution(result))
+        }
     }
 
     private func reportCommandFailure(_ failure: CommandFailure) {

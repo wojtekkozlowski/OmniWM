@@ -21,7 +21,8 @@ struct IPCWindowGatherRequestExecutor {
     }
 
     func response(for request: IPCWindowGatherRequest, id: String) -> IPCResponse {
-        if let guardResult = IPCCommandValidation.controllerState(controller) {
+        controller.noteUserAction()
+        if let guardResult = controller.automationRefusal {
             return IPCApplicationBridge.response(for: guardResult, id: id, kind: .windowGather)
         }
 

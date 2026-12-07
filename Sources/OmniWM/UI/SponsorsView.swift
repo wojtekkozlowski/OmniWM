@@ -65,7 +65,10 @@ private let sponsors: [Sponsor] = [
     Sponsor(name: "Maciej", githubUsername: "c0desurfer", imageName: "c0desurfer", imageExtension: "jpg"),
     Sponsor(name: "Josh Taylor", githubUsername: "joshbtay", imageName: "joshbtay", imageExtension: "jpg"),
     Sponsor(name: "Matheus Gomes", githubUsername: "matgomes", imageName: "matgomes", imageExtension: "jpg"),
-    Sponsor(name: "stevenshrago", githubUsername: "stevenshrago", imageName: "stevenshrago", imageExtension: "png")
+    Sponsor(name: "stevenshrago", githubUsername: "stevenshrago", imageName: "stevenshrago", imageExtension: "png"),
+    Sponsor(name: "gouflv", githubUsername: "gouflv", imageName: "gouflv", imageExtension: "jpg"),
+    Sponsor(name: "Mykhailo Yermakov", githubUsername: "yermakovm", imageName: "yermakovm", imageExtension: "png"),
+    Sponsor(name: "Elias Skauge Eriksen", githubUsername: "sailedev", imageName: "sailedev", imageExtension: "png")
 ]
 
 private func rankLabel(for index: Int) -> String {
@@ -167,20 +170,12 @@ struct SponsorsView: View {
 
     private var footerSection: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button(action: { openURL("https://paypal.me/beacon2024") }, label: {
-                    Text("Sponsor on PayPal")
-                        .font(.system(size: 13, weight: .medium))
-                })
-                .buttonStyle(OmniGlassButtonStyle())
-
-                Button(action: onClose) {
-                    Text("Close")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 80)
-                }
-                .buttonStyle(OmniGlassButtonStyle())
+            Button(action: onClose) {
+                Text("Close")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 80)
             }
+            .buttonStyle(OmniGlassButtonStyle())
 
             Text("Ranks reflect sponsorship order, not donation amounts")
                 .font(.system(size: 11))

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 import OmniWMIPC
 
 enum HotkeyBindingRegistry {
@@ -104,7 +105,7 @@ enum HotkeyBindingRegistry {
     static func resolve(_ persisted: [PersistedHotkeyBinding]) throws -> [HotkeyBinding] {
         var overrides: [String: PersistedHotkeyBinding] = [:]
         for entry in persisted {
-            guard command(for: entry.id) != nil else {
+            guard let command = command(for: entry.id) else {
                 if ActionCatalog.visibility(for: entry.id) == .unassignable {
                     throw HotkeyBindingResolutionError.unassignableActionID(entry.id)
                 }
@@ -113,13 +114,17 @@ enum HotkeyBindingRegistry {
             guard overrides[entry.id] == nil else {
                 throw HotkeyBindingResolutionError.duplicateActionID(entry.id)
             }
+            try validateSavedTrigger(entry.binding, modeKey: entry.modeKey, command: command, id: entry.id)
             overrides[entry.id] = entry
+        }
+        let takenTriggers = persisted.compactMap { entry in
+            command(for: entry.id)?.isPresentationLocal == false ? entry.binding : nil
         }
         let staticBindings = defaultBindings.map { binding in
             HotkeyBinding(
                 id: binding.id,
                 command: binding.command,
-                trigger: overrides[binding.id]?.binding ?? .unassigned,
+                trigger: overrides[binding.id]?.binding ?? triggerForMissingEntry(binding, taken: takenTriggers),
                 modeKey: overrides[binding.id]?.modeKey
             )
         }
@@ -129,10 +134,32 @@ enum HotkeyBindingRegistry {
         return staticBindings + workspaceNumberBindings
     }
 
+    static let idsGivenTheirDefaultWhenMissing: Set<String> = ["undo", "redo"]
+
+    private static func triggerForMissingEntry(_ binding: HotkeyBinding, taken: [HotkeyTrigger]) -> HotkeyTrigger {
+        if binding.command.isPresentationLocal { return binding.binding }
+        guard idsGivenTheirDefaultWhenMissing.contains(binding.id),
+              !taken.contains(where: { $0.conflicts(with: binding.binding) })
+        else { return .unassigned }
+        return binding.binding
+    }
+
+    static func validateSavedTrigger(
+        _ trigger: HotkeyTrigger, modeKey: KeyBinding?, command: HotkeyCommand, id: String
+    ) throws {
+        if command.isPresentationLocal {
+            guard modeKey == nil, PresentationShortcuts.isValidLocalTrigger(trigger, for: command)
+            else { throw HotkeyBindingResolutionError.invalidPresentationShortcut(id) }
+        } else if trigger == .presentationDefault {
+            throw HotkeyBindingResolutionError.invalidPresentationShortcut(id)
+        }
+    }
+
     static func canonicalizeTrigger(_ trigger: HotkeyTrigger) -> HotkeyTrigger {
         switch trigger {
-        case .unassigned:
-            return .unassigned
+        case .unassigned,
+             .presentationDefault:
+            return trigger
         case let .chord(binding):
             return binding.isUnassigned ? .unassigned : .chord(binding)
         case .mouseButton:

@@ -18,6 +18,7 @@ struct ShellBarItem: Equatable, Sendable {
     var badge = ""
     var floating = false
     let windows: [ShellBarWindow]
+    var column: WorkspaceBarColumnMembership?
 }
 
 struct ShellBarWorkspace: Equatable, Sendable {
@@ -64,6 +65,7 @@ struct ShellBarStyle: Equatable, Sendable {
     var previews = true
     var hideInFullscreen = true
     var hidesMenuBar = false
+    var dark = false
 
     func write(to writer: inout ShellValueWriter) {
         let optional = { (value: String?) -> (inout ShellValueWriter) -> Void in
@@ -142,15 +144,29 @@ struct ShellBarData: Equatable, Sendable {
     var monitorId = ""
     var island = WorkspaceBarIslandSlice.all
     var badges = "off"
+    var layout: ActiveLayoutKind?
     var style = ShellBarStyle()
     var barEnabled = true
     var workspaces: [ShellBarWorkspace] = []
     var scratchpads: [ShellBarScratchpad] = []
     var drag: ShellBarDrag?
     var surface: ShellIslandData?
+    var workspacesRoom: Double?
+    var layoutWindowTargets = false
+    var visibleContainers: Int?
+
+    func viewDiffers(from previous: ShellBarData?) -> Bool {
+        guard let previous,
+              previous.layoutWindowTargets != layoutWindowTargets || previous.visibleContainers != visibleContainers
+        else { return true }
+        var view = previous
+        view.layoutWindowTargets = layoutWindowTargets
+        view.visibleContainers = visibleContainers
+        return view != self
+    }
 
     func write(to writer: inout ShellValueWriter) {
-        writer.map(8)
+        writer.map(8 + (layout == nil ? 0 : 1) + (workspacesRoom == nil ? 0 : 1))
         writer.key("drag")
         if let drag {
             drag.write(to: &writer)
@@ -165,21 +181,18 @@ struct ShellBarData: Equatable, Sendable {
         writer.string(island.rawValue)
         writer.key("badges")
         writer.string(badges)
+        if let layout {
+            writer.key("layout")
+            writer.string(layout.rawValue)
+        }
+        if let workspacesRoom {
+            writer.key("workspacesRoom")
+            writer.number(workspacesRoom)
+        }
         writer.key("style")
         (barEnabled ? style : nil).map { $0.write(to: &writer) } ?? writer.null()
         writer.key("workspaces")
-        writer.array(workspaces.count)
-        for workspace in workspaces {
-            writer.map(4)
-            writer.key("id")
-            writer.string(workspace.id)
-            writer.key("name")
-            writer.string(workspace.name)
-            writer.key("focused")
-            writer.bool(workspace.focused)
-            writer.key("windows")
-            Self.write(workspace.windows, to: &writer)
-        }
+        Self.write(workspaces, to: &writer)
         writer.key("scratchpads")
         writer.array(scratchpads.count)
         for scratchpad in scratchpads {
@@ -201,10 +214,25 @@ struct ShellBarData: Equatable, Sendable {
         }
     }
 
+    private static func write(_ workspaces: [ShellBarWorkspace], to writer: inout ShellValueWriter) {
+        writer.array(workspaces.count)
+        for workspace in workspaces {
+            writer.map(4)
+            writer.key("id")
+            writer.string(workspace.id)
+            writer.key("name")
+            writer.string(workspace.name)
+            writer.key("focused")
+            writer.bool(workspace.focused)
+            writer.key("windows")
+            write(workspace.windows, to: &writer)
+        }
+    }
+
     private static func write(_ items: [ShellBarItem], to writer: inout ShellValueWriter) {
         writer.array(items.count)
         for item in items {
-            writer.map(9)
+            writer.map(item.column == nil ? 9 : 11)
             writer.key("id")
             writer.string(item.id)
             writer.key("bundle")
@@ -221,6 +249,12 @@ struct ShellBarData: Equatable, Sendable {
             writer.string(item.badge)
             writer.key("floating")
             writer.bool(item.floating)
+            if let column = item.column {
+                writer.key("column")
+                writer.number(Double(column.index))
+                writer.key("activeTab")
+                writer.bool(column.isActiveTab)
+            }
             writer.key("windows")
             writer.array(item.windows.count)
             for window in item.windows {

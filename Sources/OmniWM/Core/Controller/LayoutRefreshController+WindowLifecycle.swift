@@ -33,7 +33,7 @@ extension LayoutRefreshController {
         scope: RescanScope,
         trackedEntries: [WindowState]
     ) -> Set<WindowToken> {
-        guard case let .targeted(_, _, nativeSpaceWindowIdsByPID) = scope,
+        guard case let .targeted(_, _, nativeSpaceWindowIdsByPID, _) = scope,
               let workspaceManager = controller?.workspaceManager
         else { return [] }
         return Set(
@@ -98,6 +98,7 @@ extension LayoutRefreshController {
         for entry in entries
             where eligibleKeys.contains(entry.token)
             && controller.workspaceManager.hiddenState(for: entry.token) != nil
+            && !entry.observedState.isNativeWithdrawn
             && windowServerInfoByWindowId[entry.windowId]?.pid == entry.pid
         {
             seenKeys.insert(entry.token)

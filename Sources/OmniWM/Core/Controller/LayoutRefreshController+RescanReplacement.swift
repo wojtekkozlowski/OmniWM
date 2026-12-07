@@ -13,10 +13,9 @@ extension LayoutRefreshController {
         let controller = context.controller
         let enumerationSnapshot = context.enumerationSnapshot
         let token = window.identity.token
-        let existingEntry = window.identity.existingEntry
         let bundleId = window.identity.bundleId
         let evaluation = window.decision.evaluation
-        return existingEntry == nil
+        return !window.identity.isTracked
             ? controller.axEventHandler.structuralReplacementMatch(
                 token: token,
                 candidate: .init(
@@ -39,7 +38,7 @@ extension LayoutRefreshController {
 
     func rekeyFullRescanReplacement(
         _ window: FullRescanEvaluatedWindow,
-        trackedMode: TrackedWindowMode,
+        admitted: WindowAdmission,
         match structuralMatch: AXEventHandler.StructuralReplacementMatch?,
         context: FullRescanMutationContext,
         progress: inout FullRescanProgress
@@ -49,11 +48,10 @@ extension LayoutRefreshController {
         let ax = window.candidate.axRef
         let winId = window.identity.token.windowId
         let token = window.identity.token
-        let existingEntry = window.identity.existingEntry
         let bundleId = window.identity.bundleId
         let appFullscreen = window.decision.appFullscreen
         let evaluation = window.decision.evaluation
-        if existingEntry == nil,
+        if !window.identity.isTracked,
            let windowId = UInt32(exactly: winId),
            let structuralMatch,
            controller.axEventHandler.rekeyStructuralManagedReplacement(
@@ -63,9 +61,10 @@ extension LayoutRefreshController {
                candidate: .init(
                    bundleId: bundleId ?? evaluation.facts.ax
                        .bundleId,
-                   mode: trackedMode,
+                   mode: admitted.mode,
                    facts: evaluation.facts
                ),
+               readOnlyAdmissionFrame: admitted.readOnlyFrame,
                admissionHints: evaluation.decision
                    .admissionHints,
                sizeConstraints: candidate.enumeratedWindow
@@ -93,32 +92,25 @@ extension LayoutRefreshController {
         return false
     }
 
-    func fullRescanDefaultWorkspace(
+    func resolveFullRescanPlacement(
         _ window: FullRescanEvaluatedWindow,
         trackedMode: TrackedWindowMode,
         structuralMatch: AXEventHandler.StructuralReplacementMatch?,
         context: FullRescanMutationContext
-    ) -> WorkspaceDescriptor.ID {
-        let controller = context.controller
-        let focusedWorkspaceId = context.focusedWorkspaceId
-        let candidate = window.candidate
-        let existingEntry = window.identity.existingEntry
-        let evaluation = window.decision.evaluation
-        let createPlacementContext = window.decision.createPlacementContext
-        let placementOrigin = window.decision.placementOrigin
-        return controller.resolvedWorkspaceId(
-            for: evaluation,
+    ) -> WorkspacePlacementResolution {
+        context.controller.resolvedWorkspacePlacement(
+            for: window.decision.evaluation,
             axRef: nil,
-            existingEntry: existingEntry,
+            existingEntry: window.identity.existingEntry,
             structuralReplacementWorkspaceId: structuralMatch?.workspaceId,
             placementMode: trackedMode,
             placementContext: WorkspacePlacementContext(
-                origin: placementOrigin,
-                createPlacementContext: createPlacementContext,
-                fallbackWorkspaceId: focusedWorkspaceId,
+                origin: window.decision.placementOrigin,
+                createPlacementContext: window.decision.createPlacementContext,
+                fallbackWorkspaceId: context.focusedWorkspaceId,
                 reevaluation: .automatic
             ),
-            windowFrame: candidate.capturedFrame
+            appKitFrame: window.candidate.capturedAppKitFrame
         )
     }
 }

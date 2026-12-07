@@ -11,6 +11,7 @@ struct NiriViewportGeometry {
     let viewFrame: CGRect?
     let scale: CGFloat
     let edgeOverscroll: NiriEdgeOverscroll
+    let edgePeeks: EdgePeekSpans?
 
     init(
         gap: CGFloat,
@@ -19,7 +20,8 @@ struct NiriViewportGeometry {
         workingArea: CGRect? = nil,
         viewFrame: CGRect? = nil,
         scale: CGFloat = 2.0,
-        edgeOverscroll: NiriEdgeOverscroll = .disabled
+        edgeOverscroll: NiriEdgeOverscroll = .disabled,
+        edgePeeks: EdgePeekSpans? = nil
     ) {
         self.gap = gap
         self.viewportSpan = viewportSpan
@@ -28,11 +30,17 @@ struct NiriViewportGeometry {
         self.viewFrame = viewFrame
         self.scale = scale
         self.edgeOverscroll = edgeOverscroll
+        self.edgePeeks = edgePeeks
     }
 
     func overscrollBounds(columns: [NiriContainer]) -> ClosedRange<CGFloat>? {
+        overscrollBounds(columns: columns, using: orientation.renderedSpanKeyPath)
+    }
+
+    func overscrollBounds(
+        columns: [NiriContainer], using span: KeyPath<NiriContainer, CGFloat>
+    ) -> ClosedRange<CGFloat>? {
         guard let first = columns.first, let last = columns.last else { return nil }
-        let span = orientation.renderedSpanKeyPath
         let total = columns.reduce(CGFloat.zero) { $0 + $1[keyPath: span] } + CGFloat(columns.count - 1) * gap
         return edgeOverscroll.bounds(
             firstSpan: first[keyPath: span], lastSpan: last[keyPath: span], totalSpan: total,

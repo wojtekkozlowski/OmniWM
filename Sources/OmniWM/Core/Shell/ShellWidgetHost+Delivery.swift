@@ -20,15 +20,20 @@ extension ShellWidgetHost {
         if let previous = instance.surface { releaseShellFocus(from: previous, restore: true) }
         let surface = ShellWidgetSurface(scale: scale, resources: resources, directories: folders(of: state))
         surface.assetFolders = state.assetPackages
+        surface.palette = palette(for: key)
         connectResourceDrop(surface, key: ShellTreeKey(bar: key, view: .bar), widget: name)
         connectResourceDrag(surface, key: ShellTreeKey(bar: key, view: .bar), widget: name)
         surface.drawsRootMaterial = key.placement == .island
+        surface.allowsFlexCommands = key.placement == .bar
         surface.onAction = { [weak self, weak state, weak surface] click in
             guard let self, let state else { return }
             perform(click, view: .bar, key: key, for: state, from: surface)
         }
         surface.onMove = { [weak self] in
             self?.popout?.refreshAnchor()
+        }
+        surface.onVisibleBoundsChange = { [weak self] in
+            self?.layoutGeneration &+= 1
         }
         surface.onLayoutMenu = { [weak self, weak surface] anchor in
             guard let self, let surface else { return }
@@ -47,6 +52,7 @@ extension ShellWidgetHost {
             surface.sequence = instance.sequences[ShellWidgetView.bar.rawValue]
             surface.apply(instance.nodes, text: state.text)
         }
+        surface.followedTarget = followedTarget(on: key)
         instance.surface = surface
         return surface.view
     }
@@ -56,12 +62,14 @@ extension ShellWidgetHost {
         for state in widgets.values {
             for (key, instance) in state.instances where key.monitor == monitor {
                 guard let surface = instance.surface, surface.visible else { continue }
+                let visible = surface.visibleScreenFrame
                 for frame in surface.targetFrames() {
                     targets.append(ShellDropTarget(
                         target: state.text.string(frame.target),
                         frame: frame.frame,
                         drop: frame.drop,
-                        inIsland: key.placement == .island
+                        inIsland: key.placement == .island,
+                        visible: visible
                     ))
                 }
             }
@@ -98,10 +106,22 @@ extension ShellWidgetHost {
     }
 
     func updateBars() {
-        guard !widgets.isEmpty else { return }
+        guard !widgets.isEmpty || hasBarComponentPackages else { return }
         let next = barData()
+        if hasBarComponentPackages, next.isEmpty != bars.isEmpty {
+            rescan(reloadConfiguration: false, barSnapshot: next)
+        } else {
+            syncBars(next)
+        }
+    }
+
+    func syncBars(_ next: [ShellBarKey: ShellBarData]) {
         guard next != bars else { return }
+        let dark = darkBarKeys()
         bars = next
+        syncFollowedTargets()
+        syncBarPalettes()
+        if darkBarKeys() != dark { refreshBarShaders() }
         refreshIslandData()
         if let popout, popout.key.placement == .bar, headless == nil, next[popout.key] == nil {
             closePopout()
@@ -114,6 +134,35 @@ extension ShellWidgetHost {
         }
         publishDemand()
         refreshSlots()
+    }
+
+    func palette(for key: ShellBarKey) -> ShellPalette {
+        palette(for: key, dark: darkBarKeys())
+    }
+
+    private func palette(for key: ShellBarKey, dark: Set<ShellBarKey>) -> ShellPalette {
+        dark.contains(key) ? resources.darkPalette : resources.palette
+    }
+
+    private func darkBarKeys() -> Set<ShellBarKey> {
+        var keys: Set<ShellBarKey> = []
+        for (key, data) in bars where key.placement == .bar && (data.style.solidBlack || data.style.dark) {
+            keys.insert(key)
+        }
+        return keys
+    }
+
+    private func syncBarPalettes() {
+        let dark = darkBarKeys()
+        for state in widgets.values {
+            for (key, instance) in state.instances {
+                guard let surface = instance.surface else { continue }
+                let palette = palette(for: key, dark: dark)
+                guard surface.palette !== palette else { continue }
+                surface.palette = palette
+                instance.redraw(text: state.text)
+            }
+        }
     }
 
     @discardableResult
@@ -143,6 +192,7 @@ extension ShellWidgetHost {
                 }
             }
         } ?? [:]
+        if state.isBarComponent { return placed }
         if let headless, headless.widget == state.name, placed[headless.key] == nil {
             placed[headless.key] = ShellBarData()
         }
@@ -195,10 +245,11 @@ extension ShellWidgetHost {
             }
         }
         if let background = delivery.backgroundDemand { state.backgroundDemand = background }
-        if tripsAfter(delivery, of: state) { return }
         if let failure = delivery.failure {
+            deliverFlexCommandsAfterRenderFailure(delivery, for: state)
+            if tripsAfter(delivery, of: state) { return }
             report(state, failure)
-        }
+        } else if tripsAfter(delivery, of: state) { return }
         runRequests(of: delivery, for: state)
         enqueueConfigurationRequests(delivery.configurationRequests, to: state)
         if delivery.reload {
@@ -277,27 +328,6 @@ extension ShellWidgetHost {
         for section in drawer?.sections ?? [] where section.widget == state.name { section.surface.cancelInput() }
     }
 
-    private func runRequests(of delivery: ShellWidgetDelivery, for state: WidgetState) {
-        for request in delivery.requests {
-            guard let action = ShellAction(request.text) else {
-                report(state, ShellScriptFailure(
-                    kind: .runtime,
-                    message: "omniwm.run command is not an omniwmctl, shell or volume command"
-                ))
-                continue
-            }
-            run(
-                action,
-                origin: ShellCommandOrigin(
-                    monitor: request.bar?.monitor ?? Monitor
-                        .ID(displayId: NSScreen.main?.displayId ?? CGMainDisplayID()),
-                    widget: state.name, command: request.text
-                ),
-                for: state
-            )
-        }
-    }
-
     private func resetIfStale(_ state: WidgetState, for delivery: ShellWidgetDelivery) {
         guard delivery.generation != state.renderedGeneration || delivery.epoch != state.renderedEpoch else { return }
         state.renderedGeneration = delivery.generation
@@ -346,43 +376,9 @@ extension ShellWidgetHost {
         }
     }
 
-    private static let titleDemand = ShellDataKey.title.bit | ShellDataKey.bar.bit
-
-    func publishDemand() {
-        let demand = dataDemand
-        let cadence = ShellDataFeed.Cadence.of(widgets.values.map { (self.demand(of: $0), interval(of: $0)) })
-        feed?.setDemand(demand, cadence: cadence)
-        publishTitleDemand(demand & Self.titleDemand != 0)
-    }
-
-    func interval(of state: WidgetState) -> Double? {
-        config.widgetIntervals[state.name] ?? state.declaration.interval
-    }
-
-    func demand(of state: WidgetState) -> UInt64 {
-        var deps: UInt64 = state.package == nil ? 0 : state.backgroundDemand
-        var active = false
-        for (key, instance) in state.instances
-            where key.placement != .island || islandData[key]?.surface?.visible == true
-        {
-            active = true
-            deps |= instance.deps | instance.popoutDeps
-        }
-        return active && state.package != nil && state.failures > 0 ? deps | state.failedDeps : deps
-    }
-
-    func publishTitleDemand(_ demands: Bool) {
-        guard demands != demandsWindowTitles else { return }
-        demandsWindowTitles = demands
-        onTitleDemandChange(demands)
-    }
-
-    var dataDemand: UInt64 {
-        widgets.values.reduce(0) { $0 | demand(of: $1) }
-    }
-
     func refreshSlots() {
         var placed: [Monitor.ID: [(rank: (lane: Int, rank: Int), widget: WorkspaceBarShellWidget)]] = [:]
+        let priorities = config.priorityRanks()
         for state in widgets.values {
             let placement = config.lane(of: state.name)
             for (key, instance) in state.instances where bars[key] != nil {
@@ -395,16 +391,24 @@ extension ShellWidgetHost {
                         size: instance.size,
                         lane: placement.lane,
                         island: key.island,
-                        failure: failure
+                        failure: failure,
+                        priority: priorities[state.name] ?? .max,
+                        stops: failure == nil ? stops(of: instance, on: key, lane: placement.lane) : nil
                     )
                 ))
             }
         }
-        placedSlots = placed.mapValues { entries in
-            entries.sorted {
-                ($0.rank.lane, $0.rank.rank, $0.widget.id) < ($1.rank.lane, $1.rank.rank, $1.widget.id)
-            }.map(\.widget)
-        }
+        placedSlots = placed.mapValues(Self.slotOrder)
+    }
+
+    private nonisolated static func slotOrder(
+        _ entries: [(rank: (lane: Int, rank: Int), widget: WorkspaceBarShellWidget)]
+    ) -> [WorkspaceBarShellWidget] {
+        entries.indices.sorted {
+            entries[$0].rank != entries[$1].rank
+                ? entries[$0].rank < entries[$1].rank
+                : entries[$0].widget.id < entries[$1].widget.id
+        }.map { entries[$0].widget }
     }
 
     private func failure(of state: WidgetState, at instance: InstanceState) -> ShellWidgetFailure? {

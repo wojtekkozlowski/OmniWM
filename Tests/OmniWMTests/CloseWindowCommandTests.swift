@@ -23,14 +23,14 @@ final class CloseWindowCommandTests: XCTestCase {
     }
 
     func testCloseFocusedWindowJSONRoundTripAndManifestResolves() throws {
-        XCTAssertEqual(IPCCommandRequest.windowState(.close).name, .windowState(.close))
-        let data = try JSONEncoder().encode(IPCCommandRequest.windowState(.close))
-        XCTAssertEqual(try JSONDecoder().decode(IPCCommandRequest.self, from: data), .windowState(.close))
+        XCTAssertEqual(IPCCommandRequest(.windowState(.close)).name, .windowState(.close))
+        let data = try JSONEncoder().encode(IPCCommandRequest(.windowState(.close)))
+        XCTAssertEqual(try JSONDecoder().decode(IPCCommandRequest.self, from: data), .init(.windowState(.close)))
 
         let descriptors = IPCAutomationManifest.commandDescriptors(matching: ["close-focused-window"])
         let descriptor = try XCTUnwrap(descriptors.first { $0.name == .windowState(.close) })
         XCTAssertEqual(descriptor.commandWords, ["close-focused-window"])
-        XCTAssertEqual(try IPCCommandRequest(name: descriptor.name, argumentValues: []), .windowState(.close))
+        XCTAssertEqual(try IPCCommandRequest(name: descriptor.name, argumentValues: []), .init(.windowState(.close)))
     }
 
     func testParserBuildsWindowCloseRequest() throws {
@@ -46,11 +46,9 @@ final class CloseWindowCommandTests: XCTestCase {
     func testHelpAndCompletionsExposeWindowClose() {
         XCTAssertTrue(CLIParser.usageText.contains("omniwmctl window close <opaque-id>"))
         XCTAssertTrue(CLIParser.usageText.contains("close-focused-window"))
-        for shell in CLIShell.allCases {
-            let script = CLICompletionGenerator.script(for: shell)
-            XCTAssertTrue(script.contains("close"))
-            XCTAssertTrue(script.contains("close-focused-window"))
-        }
+        XCTAssertTrue(CLICompletionSelector.suggestions(words: ["omniwmctl", "window", ""]).contains("close"))
+        XCTAssertTrue(CLICompletionSelector.suggestions(words: ["omniwmctl", "command", ""])
+            .contains("close-focused-window"))
     }
 
     func testWindowActionFailedMapsToErrorAndRejectedExitCode() {

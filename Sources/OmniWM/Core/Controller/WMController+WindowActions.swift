@@ -25,6 +25,7 @@ extension WMController {
         arrivesQuietly: Bool = false
     ) -> ExternalCommandResult {
         guard let entry = workspaceManager.entry(for: token) else { return .notFound }
+        guard entry.target != .steamUpdater else { return .noChange }
         guard entry.target.hostedMetadata?.role.parent == nil else { return .attachedWindow }
 
         let nextOverride: ManualWindowOverride?
@@ -62,7 +63,7 @@ extension WMController {
             axRef: axRef,
             pid: token.pid
         )
-        guard let trackedMode = trackedModeForLifecycle(
+        guard let requestedMode = trackedModeForLifecycle(
             decision: evaluation.decision,
             existingEntry: entry
         ) else {
@@ -71,31 +72,29 @@ extension WMController {
             axEventHandler.retireManagedWindowAfterDecisionRejection(entry)
             return
         }
+        let admission = resolveWindowAdmission(
+            evaluation: evaluation,
+            axRef: axRef,
+            requestedMode: requestedMode,
+            existingMode: entry.mode
+        )
         let isNiriWorkspace = workspaceManager.activeLayoutKind(for: entry.workspaceId) == .niri
-        if trackedMode == .tiling, arrivesQuietly, entry.mode != .tiling, isNiriWorkspace {
+        if (admission?.mode ?? requestedMode) == .tiling, arrivesQuietly, entry.mode != .tiling, isNiriWorkspace {
             workspaceManager.quietArrivalTokens.insert(token)
         } else {
             workspaceManager.quietArrivalTokens.remove(token)
         }
-        if trackedMode != .tiling {
-            axEventHandler.cancelTrackedTilingPromotionRetry(windowId: token.windowId)
-        }
-
-        if axEventHandler.deferAdmissionIfNeeded(
-            evaluation: evaluation,
-            axRef: axRef,
-            token: token,
-            mode: trackedMode,
-            existingEntry: entry
-        ) {
+        guard let admission else {
+            axEventHandler.scheduleTrackedTilingPromotionRetry(token: token, axRef: axRef, reason: .degenerateGeometry)
             return
         }
 
         _ = transitionWindowMode(
             for: token,
-            to: trackedMode,
+            to: admission.mode,
             preferredMonitor: preferredMonitor ?? monitorForInteraction(),
-            applyFloatingFrame: true
+            applyFloatingFrame: true,
+            observedFrame: admission.geometry?.frame
         )
         finishWindowOverrideTracking(token)
         layoutRefreshController.requestRelayout(
@@ -128,7 +127,8 @@ extension WMController {
         )
     }
 
-    func raiseAllFloatingWindows() {
+    @discardableResult
+    func raiseAllFloatingWindows() -> ExternalCommandResult {
         windowActionHandler.raiseAllFloatingWindows()
     }
 
@@ -139,12 +139,6 @@ extension WMController {
     @discardableResult
     func restoreVisibleWorkspaceInactiveFloatingWindows() -> Int {
         layoutRefreshController.restoreWorkspaceInactiveFloatingWindows(
-            activeWorkspaceIds: workspaceManager.visibleWorkspaceIds()
-        )
-    }
-
-    func hasVisibleWorkspaceInactiveFloatingWindows() -> Bool {
-        layoutRefreshController.hasWorkspaceInactiveFloatingWindows(
             activeWorkspaceIds: workspaceManager.visibleWorkspaceIds()
         )
     }

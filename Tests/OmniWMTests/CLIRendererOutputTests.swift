@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
+@testable import OmniWM
 @testable import OmniWMCtl
 import OmniWMIPC
 import XCTest
@@ -67,7 +68,7 @@ final class CLIRendererOutputTests: XCTestCase {
                 error: "init.luau:1: oops",
                 placements: []
             )
-        ], problems: ["shell.toml: unknown key trailling"]))
+        ], problems: ["shell.luau: unknown key trailling"]))
         let output = try CLIRenderer.responseOutput(.success(id: "1", kind: .query, result: result), format: .tsv)
         let lines = try XCTUnwrap(String(data: output.data, encoding: .utf8)).trimmingCharacters(in: .newlines)
             .components(separatedBy: "\n")
@@ -80,7 +81,7 @@ final class CLIRendererOutputTests: XCTestCase {
 
         let table = try CLIRenderer.responseOutput(.success(id: "1", kind: .query, result: result), format: .table)
         let text = try XCTUnwrap(String(data: table.data, encoding: .utf8)).trimmingCharacters(in: .newlines)
-        XCTAssertTrue(text.hasSuffix("\n\nProblems:\n  shell.toml: unknown key trailling"))
+        XCTAssertTrue(text.hasSuffix("\n\nProblems:\n  shell.luau: unknown key trailling"))
     }
 
     func testPlainTitleIsUnchanged() throws {
@@ -308,5 +309,71 @@ final class CLIRendererOutputTests: XCTestCase {
         }
 
         XCTAssertEqual(Set(markerColumns).count, 1)
+    }
+
+    func testRulesReportShortcutPassThroughOnlyWhenSpecified() throws {
+        let chords = ["Option+H", "Option+L"]
+        let rules = [
+            AppRule(bundleId: "com.example.terminal", passThrough: try AppRuleShortcutPassThrough(chords)),
+            AppRule(bundleId: "com.example.regular", layout: .float),
+            AppRule(bundleId: "com.example.empty", layout: .float, passThrough: try AppRuleShortcutPassThrough([]))
+        ]
+        let snapshots = rules.enumerated().map { index, rule in
+            IPCRuleProjection.snapshot(from: rule, position: index + 1, invalidRegexMessagesByRuleId: [:])
+        }
+        let response = IPCResponse.success(
+            id: "rules",
+            kind: .query,
+            result: IPCResult(rules: IPCRulesQueryResult(rules: snapshots))
+        )
+        let decoded = try IPCWire.decodeResponse(from: IPCWire.encodeResponseLine(response))
+        XCTAssertEqual(decoded, response)
+
+        for format in [CLIOutputFormat.json, .ndjson] {
+            let output = try CLIRenderer.responseOutput(decoded, format: format)
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: output.data) as? [String: Any])
+            let result = try XCTUnwrap(object["result"] as? [String: Any])
+            let payload = try XCTUnwrap(result["payload"] as? [String: Any])
+            let rows = try XCTUnwrap(payload["rules"] as? [[String: Any]])
+            XCTAssertEqual(rows.count, rules.count)
+            XCTAssertEqual(rows[0]["passThrough"] as? [String], chords)
+            XCTAssertNil(rows[1]["passThrough"])
+            XCTAssertEqual(rows[2]["passThrough"] as? [String], [])
+        }
+    }
+
+    func testRulesShowScratchpadColumnAfterWorkspace() throws {
+        let rules = IPCRulesQueryResult(rules: [
+            IPCRuleSnapshot(
+                id: "r1",
+                position: 1,
+                bundleId: "com.example.A",
+                layout: .auto,
+                scratchpad: 2,
+                specificity: 1,
+                isValid: true
+            ),
+            IPCRuleSnapshot(
+                id: "r2",
+                position: 2,
+                bundleId: "com.example.B",
+                layout: .float,
+                assignToWorkspace: "3",
+                specificity: 1,
+                isValid: true
+            )
+        ])
+        let response = IPCResponse.success(id: "1", kind: .query, result: IPCResult(rules: rules))
+        let text = try String(decoding: CLIRenderer.responseOutput(response, format: .tsv).data, as: UTF8.self)
+        let lines = text.trimmingCharacters(in: .newlines).components(separatedBy: "\n").map {
+            $0.components(separatedBy: "\t")
+        }
+
+        XCTAssertEqual(lines.count, 3)
+        let workspace = try XCTUnwrap(lines[0].firstIndex(of: "WORKSPACE"))
+        XCTAssertEqual(lines[0][workspace + 1], "SCRATCHPAD")
+        XCTAssertEqual(lines[1][workspace + 1], "2")
+        XCTAssertEqual(lines[2][workspace], "3")
+        XCTAssertEqual(lines[2][workspace + 1], "-")
     }
 }

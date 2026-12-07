@@ -39,14 +39,21 @@ final class EventInterpreter: EventIntakeSink {
         case let .application(event):
             handleApplicationIntakeEvent(event, sequence: stamped.seq, controller: controller)
 
+        case let .observedApplication(event, identity):
+            handleApplicationIntakeEvent(event, sequence: stamped.seq, controller: controller)
+            ConfigScriptEventObservers.applicationChanged(event, identity: identity, controller: controller)
+
         case let .axWindow(event):
-            handleAXWindowIntakeEvent(event, controller: controller)
+            handleAXWindowIntakeEvent(event, sequence: stamped.seq, controller: controller)
 
         case let .cgs(event):
             controller.axEventHandler.handleCGSEvent(event)
 
         case let .hotkeyInvocation(invocation):
             handleHotkeyInvocation(invocation, sequence: stamped.seq, controller: controller)
+
+        case let .windowSwitcherAction(action, generation):
+            controller.handleWindowSwitcherAction(action, generation: generation)
 
         case let .intentExpired(intentId, deadlineGeneration):
             controller.axEventHandler.handleIntentExpired(
@@ -55,20 +62,15 @@ final class EventInterpreter: EventIntakeSink {
             )
 
         case let .ipcCommand(intake):
+            controller.noteUserAction()
             intake.completion(intake.perform(controller))
 
-        case let .mouseDragged(button, location):
-            controller.mouseEventHandler.dispatchQueuedMouseDragged(at: location, button: button)
-
-        case let .mouseMoved(location, modifiersRawValue, windowIdUnderPointer):
-            controller.mouseEventHandler.dispatchMouseMoved(
-                at: location,
-                modifiersRawValue: modifiersRawValue,
-                windowIdUnderPointer: windowIdUnderPointer
-            )
-
-        case let .mouseScroll(payload):
-            controller.mouseEventHandler.dispatchScrollWheel(payload)
+        case .leftMouseDown,
+             .leftMouseUp,
+             .mouseDragged,
+             .mouseMoved,
+             .mouseScroll:
+            handleMouseIntakeEvent(stamped.event, handler: controller.mouseEventHandler)
 
         case let .pointerEdgeCrossed(target):
             controller.mouseWarpHandler.notePointerEdgeCrossing(to: target)
@@ -78,6 +80,40 @@ final class EventInterpreter: EventIntakeSink {
 
         case let .windowConstraintsResolved(fact):
             controller.layoutRefreshController.applyResolvedConstraints(fact)
+        }
+    }
+
+    private func handleMouseIntakeEvent(_ event: IntakeEvent, handler: MouseEventHandler) {
+        switch event {
+        case let .leftMouseDown(press):
+            handler.receiveTapMouseDown(
+                at: press.location,
+                modifiers: press.modifiers,
+                clickCount: press.clickCount,
+                queuedLeftPress: press
+            )
+
+        case let .leftMouseUp(location, receivedDragWithoutWindow):
+            handler.receiveTapMouseUp(at: location, drainPendingEvents: false)
+            if receivedDragWithoutWindow {
+                handler.dispatchAnnotatedLeftMouseDragged(at: location, windowIdUnderPointer: nil)
+            }
+
+        case let .mouseDragged(button, location):
+            handler.dispatchQueuedMouseDragged(at: location, button: button)
+
+        case let .mouseMoved(location, modifiersRawValue, windowIdUnderPointer):
+            handler.dispatchMouseMoved(
+                at: location,
+                modifiersRawValue: modifiersRawValue,
+                windowIdUnderPointer: windowIdUnderPointer
+            )
+
+        case let .mouseScroll(payload):
+            handler.dispatchScrollWheel(payload)
+
+        default:
+            break
         }
     }
 
@@ -101,9 +137,11 @@ final class EventInterpreter: EventIntakeSink {
         case .systemSleep:
             _ = controller.workspaceManager.recordReconcileEvent(.systemSleep(source: .service))
             controller.mouseEventHandler.suspendMultitouchForSleep()
+            ConfigScriptEventObservers.systemSlept(controller: controller)
 
         case .systemWake:
             controller.serviceLifecycleManager.handleSystemWake()
+            ConfigScriptEventObservers.systemWoke(controller: controller)
 
         default:
             preconditionFailure("Unexpected non-lifecycle intake event")
@@ -117,7 +155,7 @@ final class EventInterpreter: EventIntakeSink {
                 + " repeat=\(invocation.trigger?.isRepeat.description ?? "unknown")"
                 + " cmd=\(invocation.command.displayName)"
         )
-        let result = controller.commandHandler.handleHotkeyInvocation(invocation)
+        let result = CommandHandler.handleHotkeyInvocation(invocation, controller: controller)
         InputTrace.record(
             "hotkey.dispatch.end seq=\(sequence)"
                 + " selected=\(TraceFormat.token(controller.workspaceManager.selectedManagedToken))"
@@ -189,7 +227,7 @@ final class EventInterpreter: EventIntakeSink {
         }
     }
 
-    private func handleAXWindowIntakeEvent(_ event: AXWindowIntakeEvent, controller: WMController) {
+    private func handleAXWindowIntakeEvent(_ event: AXWindowIntakeEvent, sequence: UInt64, controller: WMController) {
         switch event {
         case let .focusedWindowChanged(pid, callbackGeneration):
             guard acceptsCallbackGeneration(callbackGeneration, pid: pid) else { return }
@@ -210,11 +248,16 @@ final class EventInterpreter: EventIntakeSink {
 
         case let .windowMiniaturized(pid, axRef, callbackGeneration):
             guard acceptsCallbackGeneration(callbackGeneration, pid: pid) else { return }
-            controller.axEventHandler.handleWindowMinimized(pid: pid, axRef: axRef, minimized: true)
+            controller.axEventHandler.handleWindowMinimized(pid: pid, axRef: axRef, minimized: true, sequence: sequence)
 
         case let .windowDeminiaturized(pid, axRef, callbackGeneration):
             guard acceptsCallbackGeneration(callbackGeneration, pid: pid) else { return }
-            controller.axEventHandler.handleWindowMinimized(pid: pid, axRef: axRef, minimized: false)
+            controller.axEventHandler.handleWindowMinimized(
+                pid: pid,
+                axRef: axRef,
+                minimized: false,
+                sequence: sequence
+            )
 
         case let .titleChanged(pid, windowId, callbackGeneration):
             guard acceptsCallbackGeneration(callbackGeneration, pid: pid) else { return }

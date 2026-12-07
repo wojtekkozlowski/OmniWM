@@ -16,6 +16,7 @@ struct ManagedReplacementMetadata: Equatable, Sendable {
     var frame: CGRect?
     var transientWindowServerEvidence = false
     var degradedWindowServerChildEvidence = false
+    var readOnlyAdmissionFrame: CGRect?
 
     func mergingNonNilValues(from overlay: ManagedReplacementMetadata) -> ManagedReplacementMetadata {
         ManagedReplacementMetadata(
@@ -168,11 +169,18 @@ struct HostedWindowMetadata: Equatable, Sendable {
     var instanceID = UUID()
     var rootID = UUID()
     var role = HostedWindowRole.main
+    var admitsFloating = false
+}
+
+extension HostedWindowMetadata {
+    static let settingsAppID = Bundle.main.bundleIdentifier ?? "com.barut.OmniWM"
+    static let settingsIcon = "gearshape"
 }
 
 enum WindowTarget: Equatable, Sendable {
     case external(AXWindowRef)
     case hosted(HostedWindowMetadata)
+    case steamUpdater
 
     var axRef: AXWindowRef? {
         guard case let .external(reference) = self else { return nil }
@@ -207,6 +215,7 @@ struct WindowState: Equatable {
     var lifetimeAuthority: ManagedWindowLifetimeAuthority
     var hiddenState: HiddenState?
     var layoutReason: LayoutReason = .standard
+    let admission: UInt64
 
     var pid: pid_t {
         token.pid
@@ -246,10 +255,12 @@ struct WindowState: Equatable {
         managedReplacementMetadata: ManagedReplacementMetadata?,
         ruleEffects: ManagedWindowRuleEffects,
         admissionHints: ManagedWindowAdmissionHints,
-        lifetimeAuthority: ManagedWindowLifetimeAuthority = .axTopLevelInventory
+        lifetimeAuthority: ManagedWindowLifetimeAuthority = .axTopLevelInventory,
+        admission: UInt64 = 0
     ) {
         self.token = token
         self.target = target
+        self.admission = admission
         self.workspaceId = workspaceId
         self.mode = mode
         lifecyclePhase = mode == .floating ? .floating : .tiled
@@ -266,5 +277,11 @@ struct WindowState: Equatable {
         self.ruleEffects = ruleEffects
         self.admissionHints = admissionHints
         self.lifetimeAuthority = lifetimeAuthority
+    }
+}
+
+extension WindowState {
+    func isModelVisible(workspaceShown: Bool, appHidden: Bool) -> Bool {
+        workspaceShown && hiddenState == nil && !appHidden && !observedState.isNativeSuppressed
     }
 }

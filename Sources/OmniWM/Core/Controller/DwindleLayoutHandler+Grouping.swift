@@ -36,7 +36,7 @@ extension DwindleLayoutHandler {
 
     func moveWindow(direction: Direction) -> WindowMoveOutcome {
         var outcome = WindowMoveOutcome.blocked
-        withDwindleContext { engine, workspaceId in
+        withDwindleContext(recordingHistory: true) { engine, workspaceId in
             guard let token = engine.projectedActiveToken(in: workspaceId) else { return }
             let sourceIsGrouped: Bool
             if let snapshot = engine.tileSnapshot(for: token, in: workspaceId) {
@@ -66,6 +66,16 @@ extension DwindleLayoutHandler {
                     engine: engine
                 )
             }
+            if moveOutcome == .atWorkspaceEdge,
+               engine.moveLeafTile(of: token, towardWorkspaceEdge: direction, in: workspaceId)
+            {
+                outcome = .movedWithinWorkspace
+                recordLayoutOperation(.windowMovedToRoot, in: workspaceId)
+                controller?.layoutRefreshController.requestLayoutCommandRelayout(
+                    affectedWorkspaceIds: [workspaceId]
+                )
+                return
+            }
             guard moveOutcome == .movedWithinWorkspace else {
                 outcome = moveOutcome
                 return
@@ -81,7 +91,7 @@ extension DwindleLayoutHandler {
     @discardableResult
     func moveGroupMember(direction: Direction) -> Bool {
         var didMove = false
-        withDwindleContext { engine, workspaceId in
+        withDwindleContext(recordingHistory: true) { engine, workspaceId in
             guard let token = engine.projectedActiveToken(in: workspaceId),
                   let destinationToken = groupMemberReorderDestination(
                       direction: direction,

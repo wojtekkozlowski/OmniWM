@@ -4,7 +4,6 @@
 import CoreGraphics
 import Foundation
 @testable import OmniWM
-import TOML
 import XCTest
 
 @MainActor
@@ -34,6 +33,19 @@ final class NiriMonitorSpanSettingsTests: XCTestCase {
         settings.update(override, for: monitor)
         settings.defaultContainerPrimarySpan = nil
         XCTAssertEqual(settings.resolved(for: monitor).defaultContainerPrimarySpan, 0.6)
+        XCTAssertFalse(settings.resolved(for: monitor).opensNewWindowsAtAppWidth)
+
+        override.defaultContainerPrimarySpan = .app
+        settings.update(override, for: monitor)
+        XCTAssertNil(settings.resolved(for: monitor).defaultContainerPrimarySpan)
+        XCTAssertTrue(settings.resolved(for: monitor).opensNewWindowsAtAppWidth)
+        XCTAssertTrue(settings.readsObservedWindowWidths)
+
+        override.defaultContainerPrimarySpan = .auto
+        settings.update(override, for: monitor)
+        settings.opensNewWindowsAtAppWidth = true
+        XCTAssertFalse(settings.resolved(for: monitor).opensNewWindowsAtAppWidth)
+        settings.opensNewWindowsAtAppWidth = false
 
         override.defaultContainerPrimarySpan = nil
         settings.update(override, for: monitor)
@@ -47,25 +59,26 @@ final class NiriMonitorSpanSettingsTests: XCTestCase {
         export.monitorNiriSettings = [
             MonitorNiriSettings(monitorName: "Global"),
             MonitorNiriSettings(monitorName: "Auto", defaultContainerPrimarySpan: .auto),
+            MonitorNiriSettings(monitorName: "App", defaultContainerPrimarySpan: .app),
             MonitorNiriSettings(monitorName: "Custom", defaultContainerPrimarySpan: .custom(0.6))
         ]
-        let data = try SettingsTOMLCodec.encode(export)
-        XCTAssertEqual(try SettingsTOMLCodec.decode(data), export)
-        XCTAssertTrue(SettingsTOMLCodec.unknownKeyPaths(in: data).isEmpty)
-        let tree = try TOMLDecoder().decode([String: TOMLNode].self, from: data)
-        guard case let .array(overrides) = tree["monitorNiriOverrides"] else {
+        let data = try SettingsLuauDocument.initialSource(export)
+        XCTAssertEqual(try SettingsLuauFixture.decode(data), export)
+        let tree = try SettingsLuauFixture.fields(in: data)
+        guard case let .list(overrides) = tree["monitorNiriOverrides"] else {
             return XCTFail("Missing monitor overrides")
         }
-        let spans = overrides.compactMap { node -> (String, TOMLNode?)? in
-            guard case let .table(table) = node, case let .string(name) = table["monitorName"] else { return nil }
+        let spans = overrides.compactMap { node -> (String, SettingsLuauValue?)? in
+            guard case let .record(table) = node, case let .string(name) = table["monitorName"] else { return nil }
             return (name, table["defaultContainerPrimarySpan"])
         }
-        XCTAssertEqual(spans.count, 3)
+        XCTAssertEqual(spans.count, 4)
         for (name, span) in spans {
             switch name {
             case "Global": XCTAssertNil(span)
             case "Auto": XCTAssertEqual(span, .string("auto"))
-            case "Custom": XCTAssertEqual(span, .float(0.6))
+            case "App": XCTAssertEqual(span, .string("app"))
+            case "Custom": XCTAssertEqual(span, .number(0.6))
             default: XCTFail("Unexpected monitor")
             }
         }
@@ -74,13 +87,13 @@ final class NiriMonitorSpanSettingsTests: XCTestCase {
     func testInvalidMonitorSpanOverridesRejectDecode() throws {
         var export = SettingsExport.defaults()
         export.monitorNiriSettings = [MonitorNiriSettings(monitorName: "Auto", defaultContainerPrimarySpan: .auto)]
-        let toml = String(decoding: try SettingsTOMLCodec.encode(export), as: UTF8.self)
-        for invalid in ["\"unknown\"", "0.0", "1.5", "nan", "true"] {
-            let input = toml.replacingOccurrences(
+        let source = String(decoding: try SettingsLuauDocument.initialSource(export), as: UTF8.self)
+        for invalid in ["\"unknown\"", "0.0", "1.5", "(0 / 0)", "true"] {
+            let input = source.replacingOccurrences(
                 of: "defaultContainerPrimarySpan = \"auto\"",
                 with: "defaultContainerPrimarySpan = \(invalid)"
             )
-            XCTAssertThrowsError(try SettingsTOMLCodec.decode(Data(input.utf8)), invalid)
+            XCTAssertThrowsError(try SettingsLuauFixture.decode(Data(input.utf8)), invalid)
         }
     }
 }

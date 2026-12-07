@@ -17,10 +17,24 @@ extension WMController {
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)
     }
 
+    func isNiriStrip(_ workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        workspaceManager.activeLayoutKind(for: workspaceId) == .niri
+    }
+
+    func isLandscapeNiriStrip(_ workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        isNiriStrip(workspaceId) && isOnLandscapeDisplay(workspaceId)
+    }
+
+    func isOnLandscapeDisplay(_ workspaceId: WorkspaceDescriptor.ID) -> Bool {
+        guard let monitor = workspaceManager.monitor(for: workspaceId) else { return false }
+        return settings.monitors.effectiveOrientation(for: monitor) == .horizontal
+    }
+
     func updateMonitorNiriSettings() {
         guard niriEngine != nil else { return }
         niriLayoutHandler.refreshResolvedMonitorSettings(rebalanceChangedSpans: true)
         layoutRefreshController.requestRelayout(reason: .monitorSettingsChanged)
+        noteVisibleContainersChanged()
     }
 
     func updateMonitorDwindleSettings() {
@@ -50,12 +64,10 @@ extension WMController {
         layoutRefreshController.requestRelayout(reason: .workspaceConfigChanged)
     }
 
-    func rebuildAppRulesCache() {
-        windowRuleEngine.rebuild(rules: settings.appRules)
-    }
-
     func updateAppRules() {
-        rebuildAppRulesCache()
+        configScript?.refreshRuleConflicts()
+        windowRuleEngine.rebuild(rules: settings.effectiveAppRules)
+        reloadRuleShortcutYields()
         layoutRefreshController.requestFullRescan(reason: .appRulesChanged)
     }
 
@@ -81,7 +93,9 @@ extension WMController {
         singleWindowFit: SingleWindowFit? = nil,
         edgeOverscroll: NiriEdgeOverscroll? = nil,
         containerPrimarySpanPresets: [Double]? = nil,
-        defaultContainerPrimarySpan: Double?? = nil
+        defaultContainerPrimarySpan: Double?? = nil,
+        shrinkToFit: Bool? = nil,
+        edgePeekShare: CGFloat?? = nil
     ) {
         niriLayoutHandler.updateNiriConfig(
             visibleContainerCount: visibleContainerCount,
@@ -91,8 +105,24 @@ extension WMController {
             singleWindowFit: singleWindowFit,
             edgeOverscroll: edgeOverscroll,
             containerPrimarySpanPresets: containerPrimarySpanPresets,
-            defaultContainerPrimarySpan: defaultContainerPrimarySpan
+            defaultContainerPrimarySpan: defaultContainerPrimarySpan,
+            shrinkToFit: shrinkToFit,
+            edgePeekShare: edgePeekShare
         )
+    }
+
+    func setVisibleContainerCount(_ count: Int) -> Bool {
+        let niri = settings.niri
+        if count == 0 {
+            guard niri.fitToVisibleContainerCount else { return false }
+            niri.fitToVisibleContainerCount = false
+        } else {
+            guard !niri.fitToVisibleContainerCount || niri.visibleContainerCount != count else { return false }
+            niri.visibleContainerCount = count
+            niri.fitToVisibleContainerCount = true
+        }
+        applyNiriVisibleContainerSettings()
+        return true
     }
 
     func rebalanceNiriSizesForVisibleContainerCountChange(on monitorId: Monitor.ID? = nil) {

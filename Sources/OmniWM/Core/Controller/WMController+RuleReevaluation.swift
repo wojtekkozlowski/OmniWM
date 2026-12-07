@@ -19,10 +19,19 @@ extension WMController {
     @discardableResult
     func reevaluateWindowRules(
         for targets: Set<WindowRuleReevaluationTarget>,
-        context: WindowRuleReevaluationContext = .automatic
+        context: WindowRuleReevaluationContext = .automatic,
+        stillWantsExplicitApply: (() -> Bool)? = nil,
+        script: ConfigScriptRuleApplyAuthorization? = nil,
+        scriptRetryOwner: ConfigScriptRuleApplyOwner? = nil
     ) async -> WindowRuleReevaluationOutcome {
         guard !targets.isEmpty else { return .none }
-        var reevaluation = WindowRuleReevaluation(controller: self, context: context)
+        var reevaluation = WindowRuleReevaluation(
+            controller: self,
+            context: context,
+            stillWantsExplicitApply: stillWantsExplicitApply,
+            script: script,
+            scriptRetryOwner: scriptRetryOwner
+        )
         return await reevaluation.run(for: targets)
     }
 }

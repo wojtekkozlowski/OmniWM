@@ -13,7 +13,6 @@ final class StatusMenuModel {
     var cliManager: AppCLIManager?
     var updateCoordinator: (any AppUpdateCoordinating)?
     var checkForUpdatesAction: (() -> Void)?
-    var openWelcomeAction: ((SettingsStore, WMController) -> Void)?
     var ipcMenuEnabled = false
     var infoAlertPresenter: (String, String) -> Void
     var confirmationAlertPresenter: (String, String, String, String) -> Bool
@@ -92,7 +91,7 @@ final class StatusMenuModel {
     var hasVisiblePrimaryRows: Bool {
         if canShowHiddenIcons, isMenuItemVisible(.hiddenIcons) { return true }
         if checkForUpdatesAction != nil, isMenuItemVisible(.checkForUpdates) { return true }
-        return [StatusMenuItem.settings, .reportBug, .appRules, .openShellFolder]
+        return [StatusMenuItem.settings, .appRules, .openShellFolder]
             .contains { isMenuItemVisible($0) }
     }
 
@@ -245,17 +244,12 @@ final class StatusMenuModel {
             .openFolder(ShellWidgetHost.shellDirectory(in: settings.settingsFileURL.deletingLastPathComponent()))
     }
 
-    func openReportIssue() {
-        openSettings(section: .reportIssue)
-    }
-
     func checkForUpdates() {
         checkForUpdatesAction?()
     }
 
     func openWelcome() {
-        guard let controller else { return }
-        openWelcomeAction?(settings, controller)
+        controller?.commandHandler.openWelcome?()
     }
 
     func openSponsors() {

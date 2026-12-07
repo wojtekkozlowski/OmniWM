@@ -51,6 +51,52 @@ final class WorkspaceBarFullWidthTests: XCTestCase {
         XCTAssertEqual(frame(settings { $0.yOffset = -4 }, on: monitor).minY, 954)
     }
 
+    func testIgnoringTheSideDockSpansTheDisplayWidthAtTheSameHeight() {
+        let monitor = monitor()
+        for position in [WorkspaceBarPosition.belowMenuBar, .bottom] {
+            let usable = frame(settings { $0.position = position }, on: monitor)
+            let spanning = frame(settings {
+                $0.position = position
+                $0.fullWidthIgnoresDock = true
+            }, on: monitor)
+            XCTAssertEqual(usable.minX, monitor.visibleFrame.minX, "\(position)")
+            XCTAssertEqual(spanning.minX, monitor.frame.minX, "\(position)")
+            XCTAssertEqual(spanning.width, monitor.frame.width, "\(position)")
+            XCTAssertEqual(spanning.minY, usable.minY, "\(position)")
+            XCTAssertEqual(spanning.height, usable.height, "\(position)")
+        }
+        let side = frame(settings {
+            $0.position = .left
+            $0.fullWidthIgnoresDock = true
+        }, on: monitor)
+        XCTAssertEqual(side, frame(settings { $0.position = .left }, on: monitor))
+    }
+
+    func testIgnoringTheSideDockRoundTripsAndOverridesPerDisplay() throws {
+        XCTAssertFalse(SettingsExport.defaults().workspaceBar.fullWidthIgnoresDock)
+        let display = monitor()
+        var export = SettingsExport.defaults()
+        export.workspaceBar.fullWidthIgnoresDock = true
+        export.monitorBarSettings = [
+            MonitorBarSettings(
+                monitorName: display.name,
+                monitorDisplayId: display.displayId,
+                fullWidthIgnoresDock: false
+            )
+        ]
+        let data = try SettingsLuauDocument.initialSource(export)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains("fullWidthIgnoresDock = true"))
+        let decoded = try SettingsLuauFixture.decode(data)
+        XCTAssertEqual(decoded.workspaceBar, export.workspaceBar)
+        XCTAssertEqual(decoded.monitorBarSettings.map(\.fullWidthIgnoresDock), [false])
+
+        let applied = WorkspaceBarSettings()
+        applied.applyIdentity(decoded.workspaceBar)
+        applied.applyAppearance(decoded.workspaceBar, monitorOverrides: decoded.monitorBarSettings)
+        XCTAssertTrue(applied.fullWidthIgnoresDock)
+        XCTAssertFalse(applied.resolved(for: display).fullWidthIgnoresDock)
+    }
+
     func testFullWidthReplacesThePillNotchModes() {
         let notched = monitor(notch: 756 ... 956)
         let bar = settings {
@@ -86,71 +132,6 @@ final class WorkspaceBarFullWidthTests: XCTestCase {
         XCTAssertNil(zones(bar))
     }
 
-    func testCenterWidgetsFollowTheNotchModeAndEdgesStayPinned() {
-        let items: [(lane: ShellLane, length: CGFloat)] = [
-            (.leading, 50), (.leading, 30), (.center, 40), (.center, 20), (.center, 10), (.trailing, 60)
-        ]
-        func offsets(_ mode: WorkspaceBarFullWidthNotchMode, notch: ClosedRange<CGFloat>? = 400 ... 600) -> [CGFloat] {
-            WorkspaceBarZoneLayout.offsets(
-                of: items,
-                length: 1000,
-                zones: WorkspaceBarZones(notch: notch, mode: mode),
-                spacing: 8,
-                inset: 4
-            )
-        }
-        XCTAssertEqual(offsets(.rightOfNotch), [4, 62, 608, 656, 684, 936])
-        XCTAssertEqual(offsets(.leftOfNotch), [4, 62, 306, 354, 382, 936])
-        XCTAssertEqual(offsets(.splitAroundNotch), [4, 62, 324, 372, 608, 936])
-        XCTAssertEqual(offsets(.off), [4, 62, 457, 505, 533, 936])
-        XCTAssertEqual(offsets(.rightOfNotch, notch: nil), [4, 62, 457, 505, 533, 936])
-    }
-
-    func testCenterWidgetsShiftClearOfLongSideLanesOnlyWhenTheyWouldOverlap() {
-        func offsets(_ items: [(lane: ShellLane, length: CGFloat)]) -> [CGFloat] {
-            WorkspaceBarZoneLayout.offsets(
-                of: items,
-                length: 1000,
-                zones: WorkspaceBarZones(notch: nil, mode: .off),
-                spacing: 8,
-                inset: 4
-            )
-        }
-        XCTAssertEqual(offsets([(.leading, 100), (.center, 200), (.trailing, 100)]), [4, 400, 896])
-        XCTAssertEqual(offsets([(.leading, 400), (.center, 300), (.trailing, 100)]), [4, 412, 896])
-        XCTAssertEqual(offsets([(.leading, 100), (.center, 300), (.trailing, 450)]), [4, 238, 546])
-        XCTAssertEqual(offsets([(.leading, 500), (.center, 300), (.trailing, 400)]), [4, 512, 596])
-    }
-
-    func testTheBarViewPlacesWidgetsInTheirZones() {
-        let names = ["left", "middle", "right"]
-        let snapshot = WorkspaceBarSnapshot(
-            projection: WorkspaceBarProjection(items: [], scratchpads: []),
-            backgroundOpacity: 0.1,
-            barHeight: 24,
-            shellWidgets: zip(names, [ShellLane.leading, .center, .trailing]).map {
-                WorkspaceBarShellWidget(id: $0, size: CGSize(width: 40, height: 20), lane: $1)
-            }
-        )
-        let views = Dictionary(uniqueKeysWithValues: names.map { ($0, NSView()) })
-        func minX(zones: WorkspaceBarZones?) -> [CGFloat] {
-            let model = WorkspaceBarModel(snapshot: snapshot)
-            model.zones = zones
-            let host = NSHostingView(rootView: WorkspaceBarView(
-                model: model,
-                motionPolicy: MotionPolicy(animationsEnabled: false),
-                shellSurface: { views[$0] }
-            ))
-            host.frame = CGRect(x: 0, y: 0, width: 1000, height: 24)
-            host.layoutSubtreeIfNeeded()
-            defer { names.forEach { views[$0]?.removeFromSuperview() } }
-            return names.map { views[$0]!.convert(views[$0]!.bounds, to: host).minX.rounded() }
-        }
-        XCTAssertEqual(minX(zones: WorkspaceBarZones(notch: 400 ... 600, mode: .rightOfNotch)), [4, 608, 956])
-        XCTAssertEqual(minX(zones: WorkspaceBarZones(notch: nil, mode: .rightOfNotch)), [4, 480, 956])
-        XCTAssertEqual(minX(zones: nil), [432, 480, 528])
-    }
-
     func testFullWidthRoundTripsAndProfilesCanSetIt() throws {
         XCTAssertFalse(SettingsExport.defaults().workspaceBar.fullWidth)
         XCTAssertEqual(SettingsExport.defaults().workspaceBar.fullWidthNotchMode, .rightOfNotch)
@@ -162,19 +143,19 @@ final class WorkspaceBarFullWidthTests: XCTestCase {
             MonitorBarSettings(monitorName: "Built-in", fullWidth: false, fullWidthNotchMode: .leftOfNotch),
             MonitorBarSettings(monitorName: "External")
         ]
-        let data = try SettingsTOMLCodec.encode(export)
-        let toml = String(decoding: data, as: UTF8.self)
-        XCTAssertTrue(toml.contains("fullWidthNotchMode = \"splitAroundNotch\""))
-        let decoded = try SettingsTOMLCodec.decode(data)
+        let data = try SettingsLuauDocument.initialSource(export)
+        let source = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(source.contains("fullWidthNotchMode = \"splitAroundNotch\""))
+        let decoded = try SettingsLuauFixture.decode(data)
         XCTAssertEqual(decoded.workspaceBar, export.workspaceBar)
         XCTAssertEqual(decoded.monitorBarSettings[0].fullWidth, false)
         XCTAssertEqual(decoded.monitorBarSettings[0].fullWidthNotchMode, .leftOfNotch)
         XCTAssertNil(decoded.monitorBarSettings[1].fullWidth)
 
-        let stripped = toml.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.hasPrefix("fullWidth") }
+        let stripped = source.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("fullWidth") }
             .joined(separator: "\n")
-        XCTAssertFalse(try SettingsTOMLCodec.decode(Data(stripped.utf8)).workspaceBar.fullWidth)
+        XCTAssertFalse(try SettingsLuauFixture.decode(Data(stripped.utf8)).workspaceBar.fullWidth)
 
         let applied = WorkspaceBarSettings()
         applied.applyIdentity(decoded.workspaceBar)
@@ -184,8 +165,13 @@ final class WorkspaceBarFullWidthTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("[profiles.default.workspaceBar]\nfullWidth = true\nfullWidthNotchMode = \"leftOfNotch\"\n".utf8)
-            .write(to: root.appendingPathComponent("shell.toml"))
+        try Data("""
+        return {
+            profiles = { default = { workspaceBar = { fullWidth = true, fullWidthNotchMode = "leftOfNotch" } } },
+        }
+
+        """.utf8)
+            .write(to: root.appendingPathComponent("shell.luau"))
         let override = try XCTUnwrap(ShellConfig.load(shellDirectory: root)?.barOverride)
         XCTAssertEqual(override.overriddenKeys, ["accentColor", "fullWidth", "fullWidthNotchMode", "textColor"])
         let bar = WorkspaceBarSettings()

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 #include "ScriptHostInternal.h"
+#include "ScriptUTF8.h"
 
 #include <algorithm>
 #include <array>
@@ -147,6 +148,9 @@ enum Atom : int16_t {
     AtomFollow,
     AtomHit,
     AtomFollowRadius,
+    AtomEditable,
+    AtomWrap,
+    AtomMarquee,
     AtomCount
 };
 
@@ -177,6 +181,7 @@ const Name atomNames[AtomCount] = {
     {"manipulationFollow", 18}, {"reveal", 6}, {"morph", 5}, {"cursor", 6},
     {"shadowOffset", 12}, {"pulse", 5}, {"backdrop", 8}, {"rim", 3}, {"gradient", 8},
     {"follow", 6}, {"hit", 3}, {"followRadius", 12},
+    {"editable", 8}, {"wrap", 4}, {"marquee", 7},
 };
 
 static_assert(sizeof(omni_wire_node) == 448);
@@ -390,6 +395,7 @@ struct omni_instance {
     uint64_t pendingActivityData = 0;
     uint64_t activityPass = 0;
     bool handling = false;
+    const omni_flex_command_sink *flexCommandSink = nullptr;
     std::vector<std::string> messages[2];
 };
 
@@ -1816,6 +1822,10 @@ void readField(lua_State *L, int atom, omni_wire_node &node, omni_instance *inst
             node.flags |= OMNI_NODE_SCROLL;
         }
         break;
+    case AtomMarquee:
+        if (lua_type(L, -1) != LUA_TBOOLEAN) { luaL_error(L, "marquee must be a boolean"); }
+        if (lua_toboolean(L, -1)) { node.behavior_flags |= OMNI_NODE_MARQUEE; }
+        break;
     case AtomColor: colorValue(L, node.color, node.color_role); break;
     case AtomName:
     case AtomApp: node.text = internValue(L, -1, instance); break;
@@ -1825,7 +1835,9 @@ void readField(lua_State *L, int atom, omni_wire_node &node, omni_instance *inst
         break;
     }
     case AtomOnClick: node.action = actionValue(L, instance); break;
-    case AtomOnHover: node.hover_action = inputAction(L, instance, "onHover"); break;
+    case AtomOnHover:
+        node.hover_action = lua_type(L, -1) == LUA_TSTRING ? actionValue(L, instance) : inputAction(L, instance, "onHover");
+        break;
     case AtomOnPress: node.press_action = inputAction(L, instance, "onPress"); break;
     case AtomOnGesture: node.gesture_action = inputAction(L, instance, "onGesture"); break;
     case AtomOnKey: node.key_action = inputAction(L, instance, "onKey"); break;
@@ -1860,6 +1872,14 @@ void readField(lua_State *L, int atom, omni_wire_node &node, omni_instance *inst
     case AtomMultiline:
         if (!lua_isboolean(L, -1)) { luaL_error(L, "multiline must be a boolean"); }
         if (lua_toboolean(L, -1)) { node.input_flags |= OMNI_INPUT_MULTILINE; }
+        break;
+    case AtomEditable:
+        if (!lua_isboolean(L, -1)) { luaL_error(L, "editable must be a boolean"); }
+        if (!lua_toboolean(L, -1)) { node.behavior_flags |= OMNI_NODE_BEHAVIOR_INPUT_READ_ONLY; }
+        break;
+    case AtomWrap:
+        if (!lua_isboolean(L, -1)) { luaL_error(L, "wrap must be a boolean"); }
+        if (!lua_toboolean(L, -1)) { node.behavior_flags |= OMNI_NODE_BEHAVIOR_INPUT_NO_WRAP; }
         break;
     case AtomFocus:
         if (!lua_isboolean(L, -1)) { luaL_error(L, "focus must be a boolean"); }
@@ -2350,6 +2370,9 @@ void encodeNodeContents(lua_State *L, int index, omni_instance *instance, int de
         lua_pop(L, 1);
         node.input_flags |= OMNI_INPUT_FOCUSABLE;
     }
+    if (node.kind != 10 && (node.behavior_flags & (OMNI_NODE_BEHAVIOR_INPUT_READ_ONLY | OMNI_NODE_BEHAVIOR_INPUT_NO_WRAP)) != 0) {
+        luaL_error(L, "editable and wrap require ui.input");
+    }
     if ((node.resource_drop_action != 0 || node.resource_hover_action != 0) && node.resource_accepts == 0) {
         luaL_error(L, "onDrop and onDropHover require accepts");
     }
@@ -2379,6 +2402,13 @@ void encodeNodeContents(lua_State *L, int index, omni_instance *instance, int de
         lua_pop(L, 1);
     }
     nodes[self].subtree_end = static_cast<int32_t>(nodes.size());
+    if ((nodes[self].behavior_flags & OMNI_NODE_MARQUEE) != 0) {
+        if (node.kind != 0 || node.axis != 0 || (node.flags & OMNI_NODE_SCROLL) == 0
+            || nodes.size() != self + 2 || nodes[self + 1].kind != 2) {
+            luaL_error(L, "marquee requires a scrolling row with one passive ui.text child");
+        }
+        nodes[self + 1].behavior_flags |= OMNI_NODE_BEHAVIOR_DECORATIVE;
+    }
 }
 
 struct ValueReader {
@@ -4352,6 +4382,31 @@ int runRequest(lua_State *L) {
     return 0;
 }
 
+int invokeFlexCommand(lua_State *L) {
+    auto *instance = scriptInstance(L);
+    if (!instance || !instance->handling || !instance->flexCommandSink || isServiceCall(instance->vm)) {
+        luaL_error(L, "omniwm.invokeFlexCommand requires a mouse click on a bar, popout or drawer");
+    }
+    if (lua_gettop(L) != 1 || lua_type(L, 1) != LUA_TSTRING) {
+        luaL_error(L, "omniwm.invokeFlexCommand expects one command name");
+    }
+    size_t length = 0;
+    const char *name = lua_tolstring(L, 1, &length);
+    if (length > maximumRequestLength || !validFlexCommandName(name, length)) {
+        luaL_error(L, "an exported Flex command needs a nonempty single-line UTF-8 name of at most %d bytes",
+            static_cast<int>(maximumRequestLength));
+    }
+    const auto &sink = *instance->flexCommandSink;
+    switch (sink.stage(sink.context, reinterpret_cast<const uint8_t *>(name), length)) {
+    case OMNI_FLEX_COMMAND_STAGED: return 0;
+    case OMNI_FLEX_COMMAND_DUPLICATE:
+        luaL_error(L, "a click handler can invoke at most one Flex command");
+    case OMNI_FLEX_COMMAND_FULL:
+        luaL_error(L, "the widget has too many pending Flex commands");
+    }
+    return 0;
+}
+
 int logMessage(lua_State *L) {
     auto *vm = static_cast<omni_vm *>(lua_callbacks(L)->userdata);
     auto *instance = scriptInstance(L);
@@ -5274,7 +5329,9 @@ omni_status omni_instance_resolve_anchor(omni_instance *instance, omni_view view
     }
 }
 
-omni_status omni_instance_invoke(omni_instance *instance, omni_view view, uint32_t action, uint64_t source, const uint8_t *event, size_t event_length, uint64_t budget_ns, char *error, size_t error_capacity) noexcept {
+static omni_status invokeInstance(omni_instance *instance, omni_view view, uint32_t action, uint64_t source,
+    const uint8_t *event, size_t event_length, uint64_t budget_ns, char *error, size_t error_capacity,
+    const omni_flex_command_sink *sink) noexcept {
     omni_vm *vm = instance->vm;
     if (vm->inCall) {
         return OMNI_ERR_REENTRANT;
@@ -5309,7 +5366,10 @@ omni_status omni_instance_invoke(omni_instance *instance, omni_view view, uint32
             instance->handling = true;
             omni_owner_token token = scriptOwner(L);
             captureCount(vm, &omni_capture_stats::input_handlers);
-            status = finish(vm, L, lua_pcall(L, arguments, 0, 0), error, error_capacity);
+            instance->flexCommandSink = sink;
+            int result = lua_pcall(L, arguments, 0, 0);
+            instance->flexCommandSink = nullptr;
+            status = finish(vm, L, result, error, error_capacity);
             instance->handling = false;
             invalidateOwner(vm, token);
             if (component && status == OMNI_ERR_RUNTIME && !vm->latched) {
@@ -5322,11 +5382,26 @@ omni_status omni_instance_invoke(omni_instance *instance, omni_view view, uint32
         lua_settop(L, 0);
         return enforceBudget(vm, status, error, error_capacity);
     } catch (...) {
+        instance->flexCommandSink = nullptr;
         instance->handling = false;
         lua_settop(L, 0);
         copyMessage("unexpected exception", error, error_capacity);
         return OMNI_ERR_INTERNAL;
     }
+}
+
+omni_status omni_instance_invoke(omni_instance *instance, omni_view view, uint32_t action, uint64_t source,
+    const uint8_t *event, size_t event_length, uint64_t budget_ns, char *error, size_t error_capacity) noexcept {
+    return invokeInstance(instance, view, action, source, event, event_length, budget_ns, error, error_capacity, nullptr);
+}
+
+omni_status omni_instance_invoke_click(omni_instance *instance, omni_view view, uint32_t action, uint64_t source,
+    const uint8_t *event, size_t event_length, uint64_t budget_ns, char *error, size_t error_capacity,
+    const omni_flex_command_sink *sink) noexcept {
+    if (source == 0 || (view != OMNI_VIEW_BAR && view != OMNI_VIEW_POPOUT) || !sink || !sink->stage) {
+        return OMNI_ERR_INTERNAL;
+    }
+    return invokeInstance(instance, view, action, source, event, event_length, budget_ns, error, error_capacity, sink);
 }
 
 omni_status omni_instance_trigger(omni_instance *instance, const uint8_t *event, size_t event_length, uint64_t budget_ns, char *error, size_t error_capacity) noexcept {

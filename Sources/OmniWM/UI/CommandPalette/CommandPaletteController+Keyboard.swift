@@ -2,90 +2,136 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import AppKit
+import Carbon
 
 @MainActor
 extension CommandPaletteController {
     func handleKeyDown(_ event: NSEvent) -> Bool {
-        if [UInt16(36), 48, 49, 51, 53, 76, 123, 124, 125, 126].contains(event.keyCode),
+        guard sessionModesEnabled else { return true }
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+        let action = shortcuts.paletteAction(
+            keyCode: event.keyCode, modifiers: modifiers, mode: isUnifiedSearch ? nil : selectedMode
+        )
+        if action != nil || Self.isEditingKey(event.keyCode),
            let inputClient = presentation.panel?.firstResponder as? NSTextInputClient,
            inputClient.hasMarkedText()
         {
             return false
         }
-        let relevantModifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+        if !isUnifiedSearch, handleLauncherScopeKey(event, modifiers: modifiers) { return true }
+        if let action, handlePaletteShortcut(action) { return true }
+        guard modifiers.isEmpty else { return false }
+        if !isUnifiedSearch, handleLauncherEditingKey(event.keyCode) { return true }
+        return handleBareKey(event.keyCode)
+    }
 
-        if handleMarkKeyDown(event, relevantModifiers: relevantModifiers) { return true }
-
-        if handleLauncherKeyDown(event, relevantModifiers: relevantModifiers) {
-            return true
-        }
-
-        if let targetMode = CommandPalettePresentation.modeNavigationTarget(
-            currentMode: selectedMode,
-            isMenuModeAvailable: isMenuModeAvailable,
-            keyCode: event.keyCode,
-            relevantModifiers: relevantModifiers,
-            charactersIgnoringModifiers: event.charactersIgnoringModifiers
-        ) {
-            selectedMode = targetMode
-            return true
-        }
-
-        switch event.keyCode {
-        case 53:
-            dismiss(reason: .cancel)
-            return true
-        case 126:
-            guard !isLauncherMode else { return false }
-            moveSelection(by: -1)
-            return true
-        case 125:
-            guard !isLauncherMode else { return false }
-            moveSelection(by: 1)
-            return true
-        default:
-            guard let trigger = Self.selectionTrigger(
-                forKeyCode: event.keyCode,
-                modifierFlags: relevantModifiers
-            ) else {
-                return false
-            }
-            selectCurrent(trigger: trigger)
-            return true
+    private static func isEditingKey(_ keyCode: UInt16) -> Bool {
+        switch Int(keyCode) {
+        case kVK_Return,
+             kVK_ANSI_KeypadEnter,
+             kVK_Tab,
+             kVK_Space,
+             kVK_Delete,
+             kVK_Escape,
+             kVK_LeftArrow,
+             kVK_RightArrow,
+             kVK_DownArrow,
+             kVK_UpArrow:
+            true
+        default: false
         }
     }
 
-    private func handleMarkKeyDown(_ event: NSEvent, relevantModifiers: NSEvent.ModifierFlags) -> Bool {
-        guard selectedMode == .windows,
-              let markAction = CommandPalettePresentation.markAction(
-                  forKeyCode: event.keyCode,
-                  relevantModifiers: relevantModifiers
-              )
-        else { return false }
+    private func handlePaletteShortcut(_ action: PaletteShortcut) -> Bool {
+        switch action {
+        case .nextResult,
+             .previousResult:
+            moveKeySelection(by: action == .nextResult ? 1 : -1)
+        case .nextGroup,
+             .previousGroup:
+            guard isUnifiedSearch else { return navigateMode(for: action) }
+            jumpUnifiedSection(by: action == .nextGroup ? 1 : -1)
+        case .mode:
+            return navigateMode(for: action)
+        case let .topHit(index):
+            openUnifiedTopHit(at: index)
+        case .setMark,
+             .removeMark:
+            return handleMarkShortcut(action)
+        case .togglePreview,
+             .quickLook:
+            return handleLauncherPreviewShortcut(action)
+        case .reveal:
+            selectCurrent(trigger: .reveal)
+        case .alternate:
+            selectCurrent(trigger: .alternate)
+        }
+        return true
+    }
+
+    private func navigateMode(for action: PaletteShortcut) -> Bool {
+        guard let target = CommandPalettePresentation.modeNavigationTarget(
+            for: action, currentMode: selectedMode,
+            isMenuModeAvailable: isMenuModeAvailable, enabledModes: enabledModes
+        ) else { return false }
+        if !isUnifiedSearch { selectedMode = target }
+        return true
+    }
+
+    private func moveKeySelection(by step: Int) {
+        if !isUnifiedSearch, isLauncherMode {
+            moveLauncherSelectionVertically(by: step)
+        } else {
+            moveSelection(by: step)
+        }
+    }
+
+    private func handleBareKey(_ keyCode: UInt16) -> Bool {
+        switch Int(keyCode) {
+        case kVK_Escape:
+            dismiss(reason: .cancel)
+        case kVK_UpArrow:
+            moveKeySelection(by: -1)
+        case kVK_DownArrow:
+            moveKeySelection(by: 1)
+        case kVK_Return,
+             kVK_ANSI_KeypadEnter:
+            selectCurrent(trigger: .primary)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func handleMarkShortcut(_ action: PaletteShortcut) -> Bool {
+        if isUnifiedSearch {
+            guard case .window? = selectedItemID else { return false }
+        }
         guard isExpanded else {
             expandResults()
             actionFeedbackText = String(localized: "Select a window row before changing its marks.")
             return true
         }
-        switch markAction {
-        case .set:
+        if action == .setMark {
             setMarkOnSelectedWindow()
-        case .remove:
+        } else {
             removeMarkFromSelectedWindow()
         }
         return true
     }
 
-    private static func selectionTrigger(
-        forKeyCode keyCode: UInt16,
-        modifierFlags: NSEvent.ModifierFlags
-    ) -> CommandPaletteSelectionTrigger? {
-        switch keyCode {
-        case 36,
-             76:
-            return modifierFlags == .shift ? .alternate : .primary
-        default:
-            return nil
-        }
+    func refreshPaletteShortcutsIfVisible() {
+        guard isVisible, let wmController else { return }
+        if updatePaletteShortcuts(for: wmController) { publishShellData() }
+    }
+
+    @discardableResult
+    func updatePaletteShortcuts(for wmController: WMController) -> Bool {
+        let next = environment.presentationShortcuts(wmController)
+        wmController.hotkeys.setPaletteShortcutChords(next.paletteChords)
+        guard shortcuts != next else { return false }
+        shortcuts = next
+        shellHeaderCache = nil
+        return true
     }
 }

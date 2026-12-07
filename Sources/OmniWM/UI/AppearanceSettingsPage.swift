@@ -33,35 +33,34 @@ struct AppearanceSettingsPage: View {
         )
         return Form {
             Section("Appearance") {
-                Picker("App Appearance", selection: $settings.appearanceMode) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                        Text(mode.localizedDisplayName).tag(mode)
-                    }
-                }
-                .id("App Appearance")
-                .onChange(of: settings.appearanceMode) { _, _ in
-                    controller.applyCurrentAppearanceMode()
-                }
-
-                SettingsCaption(localized: "Follows macOS appearance or uses the selected light or dark appearance.")
-
                 Toggle("Show app icons in tab rails", isOn: Binding(
                     get: { settings.tabRailAppIcons },
                     set: { controller.setTabRailAppIcons($0) }
                 ))
                 .id("Show app icons in tab rails")
+                .settingsField(.appearanceTabRailAppIcons)
                 SettingsCaption(localized: "Replaces compact markers with app icons. Applies to Niri and Dwindle.")
 
                 Toggle("Enable Animations", isOn: animationsEnabled)
                     .id("Enable Animations")
                     .disabled(controller.motionPolicy.systemReducesMotion)
+                    .settingsField(.generalAnimationsEnabled)
                 SettingsCaption(
                     controller.motionPolicy.systemReducesMotion
                         ? String(localized: "Off while macOS Reduce Motion is on.")
                         : String(localized: "Turns OmniWM-authored animations on or off live without relaunching.")
                 )
 
+                Toggle("Slide Workspace Switches", isOn: $settings.slideWorkspaceSwitches)
+                    .id("Slide Workspace Switches")
+                    .disabled(!controller.motionPolicy.animationsEnabled)
+                    .settingsField(.generalSlideWorkspaceSwitches)
+                SettingsCaption(
+                    localized: "Workspace switches from shortcuts, the command palette and omniwmctl slide like a trackpad swipe. Needs Screen Recording."
+                )
+
                 SettingsSliderRow(
+                    field: .init(.generalAnimationSpeed),
                     label: String(localized: "Tiling Animation Speed"),
                     value: Binding(
                         get: { controller.motionPolicy.animationSpeed },

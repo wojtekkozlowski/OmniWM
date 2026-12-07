@@ -61,19 +61,18 @@ extension NiriLayoutHandler {
 
         let scrollTrace = ScrollTickTrace.shared.isActive
         let animsStart = scrollTrace ? CACurrentMediaTime() : 0
-        let windowAnimationsRunning = engine.tickAllWindowAnimations(in: wsId, at: targetTime)
+        let windowAxes = engine.advanceWindowAnimations(in: wsId, at: targetTime)
         let columnAnimationsRunning = engine.tickAllColumnAnimations(in: wsId, at: targetTime)
         let viewportTick = controller.workspaceManager.animationDriver.tickResult(in: wsId, at: targetTime)
         applyExpiredViewportGesture(viewportTick, workspaceId: wsId, controller: controller)
+        controller.mouseEventHandler.handleLiveEdgeScrollTick(in: wsId, at: targetTime)
         let viewportMotionRunning = viewportTick.isRunning
+            || controller.workspaceManager.animationDriver.hasEdgeScroll(in: wsId)
         let animsMs = scrollTrace ? (CACurrentMediaTime() - animsStart) * 1000 : 0
         let state = controller.workspaceManager.niriViewportState(for: wsId)
         let animationsOngoing = viewportMotionRunning
-            || windowAnimationsRunning
+            || !windowAxes.isEmpty
             || columnAnimationsRunning
-        if !animationsOngoing {
-            controller.resizeOverlay.settleOnLayout(in: wsId)
-        }
 
         if animationsOngoing {
             // A size change needs the apps to draw, so the overlay stays out of those motions
@@ -93,7 +92,9 @@ extension NiriLayoutHandler {
             monitor: monitor,
             animationTime: targetTime,
             settlesAnimation: !animationsOngoing,
-            animsMs: animsMs
+            animsMs: animsMs,
+            edgeTuck: !viewportMotionRunning && !state.hasPendingOffsetAnimation && !columnAnimationsRunning
+                ? .windowAnimations(windowAxes) : .settledOnly
         )
         guard didApplyFrames else {
             controller.layoutRefreshController.requestRelayout(
@@ -113,6 +114,7 @@ extension NiriLayoutHandler {
                 activeWorkspaceIds: activeWorkspaceIds(controller: controller)
             )
             controller.layoutRefreshController.stopScrollAnimation(for: displayId)
+            controller.mouseEventHandler.handleNiriAnimationsSettled(in: wsId)
         }
     }
 
@@ -180,7 +182,7 @@ extension NiriLayoutHandler {
               let token = controller.workspaceManager.selectedManagedToken ?? world.borderFocusToken,
               let entry = world.entry(for: token),
               entry.workspaceId == wsId, entry.mode != .floating,
-              !world.hasPendingWindowClose(for: entry),
+              !world.borderLifecycle.hasPendingClose(for: entry),
               world.systemModalFocusToken != token,
               world.suppressedFocusToken != token,
               let handle = controller.workspaceManager.handle(for: token)
@@ -236,7 +238,10 @@ extension NiriLayoutHandler {
         monitor: Monitor,
         animationTime: TimeInterval? = nil,
         settlesAnimation: Bool = false,
-        animsMs: Double = 0
+        animsMs: Double = 0,
+        edgeTuck: NiriEdgeTuck? = nil,
+        isInteractiveMove: Bool = false,
+        requiringSettledFrameFor carried: WindowToken? = nil
     ) -> Bool {
         guard let controller,
               let activeWorkspaceId = controller.workspaceManager.activeWorkspaceOrFirst(on: monitor.id)?.id
@@ -262,11 +267,9 @@ extension NiriLayoutHandler {
 
         let buildStart = CACurrentMediaTime()
         let plan = buildOnDemandLayoutPlan(
-            snapshot: snapshot,
-            engine: engine,
-            monitor: monitor,
-            animationTime: animationTime,
-            settlesAnimation: settlesAnimation
+            snapshot: snapshot, engine: engine, monitor: monitor,
+            animationTime: animationTime, settlesAnimation: settlesAnimation,
+            edgeTuck: edgeTuck, isInteractiveMove: isInteractiveMove
         )
         let buildSeconds = CACurrentMediaTime() - buildStart
         controller.layoutRefreshController.recordScrollBuild(
@@ -290,7 +293,27 @@ extension NiriLayoutHandler {
                 )
             )
         }
-        return applied
+        guard applied, let carried else { return applied }
+        return LayoutDiffExecutor.isFrameOnly(plan.diff) && plan.diff.frameChanges.contains { $0.token == carried }
+    }
+
+    func onDemandIsIdle(_ snapshot: NiriWorkspaceSnapshot, engine: NiriLayoutEngine) -> Bool {
+        guard let controller else { return false }
+        return !hasPendingNiriAnimationWork(
+            state: snapshot.viewportState, driver: controller.workspaceManager.animationDriver,
+            engine: engine, workspaceId: snapshot.workspaceId
+        )
+    }
+
+    func onDemandTuck(
+        snapshot: NiriWorkspaceSnapshot, engine: NiriLayoutEngine, time: TimeInterval?
+    ) -> NiriEdgeTuck {
+        guard time != nil,
+              !snapshot.viewportState.hasPendingOffsetAnimation,
+              controller?.workspaceManager.animationDriver.hasMotion(in: snapshot.workspaceId) == false,
+              !engine.hasAnyColumnAnimationsRunning(in: snapshot.workspaceId)
+        else { return .settledOnly }
+        return .windowAnimations(engine.windowAnimationAxes(in: snapshot.workspaceId))
     }
 
     private struct ScrollTickSpans {
@@ -384,6 +407,7 @@ extension NiriLayoutHandler {
         terminateViewportGesture(for: workspaceId, disposition: gestureDisposition)
         driver.removeMotions(for: [workspaceId])
         let hadEngineAnimations = engine?.cancelAnimations(in: workspaceId) == true
+        controller.mouseEventHandler.finishInterruptedLiveStackDrop(in: workspaceId)
         return hadViewportMotion || hadEngineAnimations
     }
 

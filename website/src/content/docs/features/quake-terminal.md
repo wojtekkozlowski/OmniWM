@@ -15,13 +15,13 @@ Install the Kitty app, then open **Settings → Quake Terminal** and choose **Ki
 
 Kitty's `quick-access-terminal.conf` supplies its configuration, including fonts, tabs, splits and keybindings. In OmniWM's Settings, you can override the panel's placement, auto-hide on focus loss and background opacity. Unset overrides follow Kitty's configuration when a new quick-access process starts. Turning an override off keeps its last applied value in the running process; start a new Kitty quick-access process to restore that setting from Kitty's file. Hiding and showing the panel reuses the current process. Placement changes apply the next time it is shown.
 
-Opacity changes apply live. If the panel was created without transparency support, Settings explains that it needs to be closed and reopened; OmniWM does not restart its shell sessions automatically. See the [Kitty settings reference](/config/settings-reference/#quaketerminalkitty) for TOML keys.
+Opacity changes apply live. If the panel was created without transparency support, Settings explains that it needs to be closed and reopened; OmniWM does not restart its shell sessions automatically. See the [Kitty settings reference](/config/settings-reference/#quaketerminalkitty) for the settings keys.
 
 ## foot provider
 
 Install [foot for macOS](https://github.com/gobijan/foot-macos) 1.28.0-macos.8 or newer, then choose **foot** in **Settings → Quake Terminal → Terminal**. OmniWM uses the `foot` and `footclient` inside the app, not copies on your `PATH`. The same global shortcut toggles foot's Quake terminal on a dedicated foot server that OmniWM starts with its own private socket; your regular foot app and its default socket are left alone. The server and its shell keep running when you hide the panel, switch providers or quit OmniWM, and OmniWM reuses them next time.
 
-`foot.ini` supplies fonts, colors and everything not overridden, as loaded when that server started; foot has no tabs or splits. In OmniWM's Settings you can override the panel's placement, auto-hide on focus loss, background opacity and screen dimming, and the shared **Animation Duration** sets foot's slide-in speed. OmniWM places the panel on the monitor under the pointer, below the OmniShell top bar. Dimming defaults to off, unlike foot's own `0.6`. Changes apply the next time foot is shown; turning an override off returns that setting to the server's `foot.ini`. See the [foot settings reference](/config/settings-reference/#quaketerminalfoot) for TOML keys.
+`foot.ini` supplies fonts, colors and everything not overridden, as loaded when that server started; foot has no tabs or splits. In OmniWM's Settings you can override the panel's placement, auto-hide on focus loss, background opacity and screen dimming, and the shared **Animation Duration** sets foot's slide-in speed. OmniWM places the panel on the monitor under the pointer, below the OmniShell top bar. Dimming defaults to off, unlike foot's own `0.6`. Changes apply the next time foot is shown; turning an override off returns that setting to the server's `foot.ini`. See the [foot settings reference](/config/settings-reference/#quaketerminalfoot) for the settings keys.
 
 While the regular foot app is running, its own `` Option + ` `` hotkey can clash with OmniWM's shortcut. Change one of them, or set `macos-quake-hotkey=none` in `foot.ini` and restart foot. If foot is missing or too old, Settings and the shortcut say so; OmniWM does not switch to another terminal.
 
@@ -39,7 +39,7 @@ You can also adjust the terminal directly with the mouse: drag its edges to resi
 
 ## Appearance
 
-Quake Terminal loads Ghostty's normal configuration files and their included files, so your font, theme, and other terminal preferences can be shared. OmniWM applies its Quake background opacity and background effect afterward; configure those controls in **Settings → Quake Terminal**.
+Quake Terminal loads Ghostty's normal configuration files and their included files, so your font, theme, and other terminal preferences can be shared. To color it from OmniWM's palette, turn on Ghostty in [App Theming](/features/app-theming/) and select its themes in your Ghostty config; **Add to Ghostty Config…** on the Ghostty row does that for you. OmniWM applies its Quake background opacity and background effect afterward; configure those controls in **Settings → Quake Terminal**.
 
 - **Background Effect** — choose `Standard Blur`, `Regular Glass`, or `Clear Glass`. `Standard Blur` comes with an adjustable blur radius; the native glass effects do not, but switching effects preserves the saved Standard Blur radius so it becomes active again when you return to it.
 - **Quake Background Opacity** — 10–100%.
@@ -57,7 +57,7 @@ Command-click an OSC 8 web or email hyperlink printed by a terminal application 
 
 ## Inside-terminal shortcuts
 
-Customize tab and pane shortcuts with Ghostty `keybind` entries in `~/.config/ghostty/config.ghostty` (or your existing Ghostty config). User bindings override the defaults below; `unbind` removes a binding. Reload inside Quake with `Cmd + Shift + ,`, or relaunch OmniWM. The global toggle stays in **Settings → Keyboard Shortcuts** and OmniWM's `settings.toml`.
+Customize tab and pane shortcuts with Ghostty `keybind` entries in `~/.config/ghostty/config.ghostty` (or your existing Ghostty config). User bindings override the defaults below; `unbind` removes a binding. Reload inside Quake with `Cmd + Shift + ,`, or relaunch OmniWM. The global toggle stays in **Settings → Keyboard Shortcuts** and OmniWM's `settings.luau`.
 
 ```ini
 keybind = cmd+t=unbind

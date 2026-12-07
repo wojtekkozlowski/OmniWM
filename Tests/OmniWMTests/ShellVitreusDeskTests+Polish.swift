@@ -4,7 +4,6 @@
 import AppKit
 @testable import OmniWM
 import OmniWMShellCore
-import TOML
 import XCTest
 
 @MainActor
@@ -45,7 +44,7 @@ extension ShellVitreusDeskTests {
     private static func theme(_ text: String, name: String) throws -> ShellTheme {
         var problems: [String] = []
         let theme = try ShellTheme(
-            toml: TOMLDecoder().decode([String: TOMLNode].self, from: Data(text.utf8)), name: name, problems: &problems
+            values: ShellLuauFixture.table(text), name: name, problems: &problems
         )
         XCTAssertEqual(problems, [], name)
         return theme
@@ -90,7 +89,7 @@ extension ShellVitreusDeskTests {
 
     func testTheVitreusThemeResolvesEveryRoleToTheStockVitreusPalette() throws {
         let roles = try vitreusRoles()
-        let url = try ShellStyleFixture.source("vitreus").appendingPathComponent("themes/vitreus.toml")
+        let url = try ShellStyleFixture.source("vitreus").appendingPathComponent("themes/vitreus.luau")
         let theme = try Self.theme(String(contentsOf: url, encoding: .utf8), name: "vitreus")
         for (name, stock) in Self.stock where name != "mintlo" {
             XCTAssertEqual(Self.hex(try Self.color(roles[name], in: theme)), stock, name)
@@ -119,10 +118,20 @@ extension ShellVitreusDeskTests {
                 }
                 let tint = try color("tint")
                 let glass = try color("panel").mixed(with: white, 0.12)
-                for (name, floor) in [("ink", 4.5), ("faint", 4.5), ("mint", 4.5), ("minthi", 4.5), ("alert", 3)] {
+                for (name, floor) in [
+                    ("ink", ShellRGBA.readableTextContrast),
+                    ("faint", ShellRGBA.readableTextContrast),
+                    ("mint", ShellRGBA.readableTextContrast),
+                    ("minthi", ShellRGBA.readableTextContrast),
+                    ("alert", 3)
+                ] {
                     XCTAssertGreaterThanOrEqual(try color(name).contrast(glass), floor, "\(label) \(name)")
                 }
-                XCTAssertGreaterThanOrEqual(try color("onmint").contrast(color("mint")), 4.5, label)
+                XCTAssertGreaterThanOrEqual(
+                    try color("onmint").contrast(color("mint")),
+                    ShellRGBA.readableTextContrast,
+                    label
+                )
                 let tone = Self.tone(tint)
                 let rounding = Self.halfLevelToneChange(tint)
                 if scheme == .content || scheme == .fidelity {

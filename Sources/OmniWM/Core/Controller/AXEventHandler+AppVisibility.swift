@@ -129,7 +129,8 @@ extension AXEventHandler {
     ) -> Bool {
         guard let controller else { return false }
         let ledger = controller.intentLedger
-        guard let intent = ledger.entries.last(where: { $0.kind == .activateApp(pid: getpid()) }),
+        let ownPid = getpid()
+        guard let intent = ledger.lastIntent(where: { $0.kind == .activateApp(pid: ownPid) }),
               intent.phase == .pending || intent.phase == .confirmed
         else { return false }
         if intent.phase == .confirmed,
@@ -163,6 +164,7 @@ extension AXEventHandler {
         guard let controller else { return }
         let shouldFollowActivation = controller.workspaceManager.isAppHidden(pid: pid)
             && controller.intentLedger.openAppRevealFocusIntent(pid: pid) == nil
+            && controller.layoutRefreshController.steamUpdaterWindow?.token.pid != pid
         handleAppUnhidden(pid: pid, source: .service)
         if shouldFollowActivation {
             handleAppActivation(pid: pid, source: .workspaceDidUnhideApplication)
@@ -206,6 +208,9 @@ extension AXEventHandler {
             postLayout: completeReveal,
             postLayoutInvalidated: completeReveal
         )
+        if entries.contains(where: { $0.mode == .floating && $0.target != .steamUpdater }) {
+            requestTargetedFullRescan(for: [pid])
+        }
         controller.surfaceReconciler.noteWorldChanged()
     }
 

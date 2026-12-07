@@ -30,10 +30,12 @@ final class DwindleLayoutEngine {
     var settings: DwindleSettings = DwindleSettings()
     var tabRailWidth: CGFloat = 12
     var animationClock: AnimationClock?
+    var onFullscreenChange: ((WindowToken, Bool) -> Void)?
     var isMutationSanctioned = true
 
     var interactiveResize: DwindleInteractiveResize?
     var interactiveMove: DwindleInteractiveMove?
+    var liveMove: DwindleLiveMove?
 
     func assertSanctionedMutation(_ operation: StaticString = #function) {
         assert(
@@ -72,6 +74,9 @@ final class DwindleLayoutEngine {
 
     func removeLayout(for workspaceId: WorkspaceDescriptor.ID) {
         assertSanctionedMutation()
+        if liveMove?.workspaceId == workspaceId {
+            liveMove = nil
+        }
         guard let state = states.removeValue(forKey: workspaceId) else { return }
         if interactiveResize?.workspaceId == workspaceId {
             clearInteractiveResize()

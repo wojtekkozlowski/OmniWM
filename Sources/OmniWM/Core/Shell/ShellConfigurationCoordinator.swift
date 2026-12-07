@@ -3,21 +3,12 @@
 
 import Foundation
 import Observation
-import TOML
 
 @MainActor
 @Observable
 final class ShellConfigurationCoordinator {
-    private struct MetadataScope: Equatable {
-        let directories: [URL]
-        let root: String?
-
-        init(_ config: ShellConfig) {
-            directories = config.directories
-            root = config.island?.root
-        }
-    }
-
+    private typealias MetadataScope = ShellConfigurationInputs.MetadataScope
+    enum Observer { case settings, shellTheme }
     struct IslandCommit: Sendable {
         let instanceID: String?
         let revision: UInt64
@@ -40,6 +31,7 @@ final class ShellConfigurationCoordinator {
         pendingCount > 0
     }
 
+    @ObservationIgnored weak var formulaConfirmation: SettingsFormulaConfirmation?
     @ObservationIgnored var writer: ShellIslandConfigWriter?
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private let catalogLoader = ShellConfigurationCatalogLoader()
@@ -54,6 +46,7 @@ final class ShellConfigurationCoordinator {
     @ObservationIgnored private var observationTask: Task<Void, Never>?
     @ObservationIgnored private var needsRefresh = false
     @ObservationIgnored private var observationGeneration: UInt64 = 0
+    @ObservationIgnored private var observers: Set<Observer> = []
     @ObservationIgnored private let onDefaultsUpdated: @MainActor ([URL]) -> Void
     @ObservationIgnored var makeObservation: @MainActor (@escaping @MainActor () -> Void)
         -> ShellDirectoryObservation = {
@@ -84,7 +77,8 @@ final class ShellConfigurationCoordinator {
         try await refresh(onlyIfNeeded: true)
     }
 
-    func startObserving() {
+    func startObserving(for observer: Observer = .settings) {
+        observers.insert(observer)
         guard observation == nil else { return }
         observation = makeObservation { [weak self] in self?.requestRefresh() }
         observation?.sync(
@@ -94,9 +88,11 @@ final class ShellConfigurationCoordinator {
         requestRefresh()
     }
 
-    func stopObserving() {
-        observation?.cancel()
-        observation = nil
+    func stopObserving(for observer: Observer = .settings) {
+        observers.remove(observer)
+        guard observers.isEmpty, let observation else { return }
+        observation.cancel()
+        self.observation = nil
         observationGeneration += 1
         observationTask?.cancel()
         observationTask = nil
@@ -134,7 +130,7 @@ final class ShellConfigurationCoordinator {
     func set<Value: Encodable>(
         _ value: Value?, key: String, table: String = "workspaceBar", profile: String? = nil
     ) async throws {
-        let node = try value.map { try ShellTOMLText.node($0) }
+        let node = try value.map { try SettingsLuauValue.encoding($0) }
         let path = table.split(separator: ".").map(String.init) + [key]
         try await setNode(node, path: path, profile: profile)
     }
@@ -172,17 +168,18 @@ final class ShellConfigurationCoordinator {
         _ value: Value?, widget: String, key: String, profile: String? = nil
     ) async throws {
         guard ShellComponentCatalog.validName(widget), ShellComponentCatalog.validName(key) else {
-            throw ShellTOMLText.Failure.invalidValue(key)
+            throw ShellComponentCatalog
+                .Failure("The shell setting at \(key) could not be edited. No settings were changed.")
         }
         try await setNode(
-            try value.map { try ShellTOMLText.node($0) },
+            try value.map { try SettingsLuauValue.encoding($0) },
             path: ["widgets", widget, key],
             profile: profile
         )
     }
 
     func setWeather<Value: Encodable>(_ value: Value?) async throws {
-        let node = try value.map { try ShellTOMLText.node($0) }
+        let node = try value.map { try SettingsLuauValue.encoding($0) }
         _ = try await editFile(refreshMetadata: false, scansSources: false) { directory in
             try ShellProfiles.setNodes([(["weather"], node)], in: directory)
         }
@@ -230,7 +227,11 @@ final class ShellConfigurationCoordinator {
         }
     }
 
-    func editBar(profile: String? = nil, _ change: @escaping @MainActor (inout ShellBarLayout) -> Void) async throws {
+    func editBar(
+        profile: String? = nil,
+        confirm: ShellIslandConfigWriter.Confirmation? = nil,
+        _ change: @escaping @MainActor (inout ShellBarLayout) -> Void
+    ) async throws {
         let profile = try await targetProfile(profile)
         try await ordered { [self] in
             let snapshot = try await load(profile: profile)
@@ -239,7 +240,7 @@ final class ShellConfigurationCoordinator {
             }
             change(&layout)
             let next = layout
-            _ = try await persistence().perform { directory in
+            _ = try await persistence().perform(confirm: confirm) { directory in
                 try next.save(shellDirectory: directory)
                 return true
             }
@@ -252,7 +253,7 @@ final class ShellConfigurationCoordinator {
         try await ordered { [self] in
             _ = try await persistence().perform { directory in
                 try ShellProfiles.setNodes(
-                    ["leading", "center", "trailing"].map { (ShellProfiles.key($0, of: profile), nil) },
+                    ["leading", "center", "trailing", "priority"].map { (ShellProfiles.key($0, of: profile), nil) },
                     in: directory
                 )
             }
@@ -281,7 +282,7 @@ final class ShellConfigurationCoordinator {
                 if value.overriddenKeys.isEmpty { MonitorSettingsStore.remove(for: monitor, from: &overrides) }
                 else { MonitorSettingsStore.update(value, for: monitor, in: &overrides) }
             } else { MonitorSettingsStore.remove(for: monitor, from: &overrides) }
-            let node = try overrides.isEmpty ? nil : ShellTOMLText.node(overrides)
+            let node = try overrides.isEmpty ? nil : SettingsLuauValue.encoding(overrides)
             let name = snapshot.profile
             _ = try await persistence().perform { directory in
                 try ShellProfiles.setNodes([(ShellProfiles.key("monitorBarOverrides", of: name), node)], in: directory)
@@ -290,12 +291,19 @@ final class ShellConfigurationCoordinator {
         }
     }
 
+    func resetSavedMonitor(_ row: MonitorBarSettings, key: String?, profile: String) async throws {
+        let profile = try await targetProfile(profile)
+        _ = try await editFile(refreshMetadata: false, scansSources: false) { directory in
+            try ShellProfiles.resetMonitor(row, key: key, profile: profile, in: directory)
+        }
+    }
+
     func flush() async {
         await tail?.value
         await writer?.flush()
     }
 
-    private func setNode(_ node: TOMLNode?, path: [String], profile: String?) async throws {
+    private func setNode(_ node: SettingsLuauValue?, path: [String], profile: String?) async throws {
         let profile = try await targetProfile(profile)
         try await ordered { [self] in
             let name = profile
@@ -308,17 +316,6 @@ final class ShellConfigurationCoordinator {
 }
 
 extension ShellConfigurationCoordinator {
-    func editFile(
-        refreshMetadata: Bool = true,
-        scansSources: Bool = true,
-        _ operation: @escaping @Sendable (URL) throws -> Bool
-    ) async throws -> Bool {
-        try await edit(refreshMetadata: refreshMetadata, scansSources: scansSources) { directory in
-            let changed = try operation(directory)
-            return (changed, changed)
-        }
-    }
-
     func edit<Value: Sendable>(
         refreshMetadata: Bool = true,
         scansSources: Bool = true,
@@ -355,13 +352,6 @@ extension ShellConfigurationCoordinator {
         return try await load().profile
     }
 
-    func explicitProfile(_ profile: String?) async throws -> String? {
-        guard let profile else { return nil }
-        try await ensureLoaded()
-        guard profiles.contains(profile) else { throw CocoaError(.fileNoSuchFile) }
-        return profile
-    }
-
     private func load(profile: String? = nil) async throws -> ShellConfig {
         let snapshot = try await prepared(profile: profile).config
         if let profile, snapshot.profile != profile { throw ShellBarLayout.Unreadable(problem: profile) }
@@ -378,7 +368,7 @@ extension ShellConfigurationCoordinator {
         let loaded = try await prepared()
         let snapshot = loaded.config
         let previousInputs = inputs
-        let nextInputs = if scanInputs || inputs == nil {
+        let nextInputs = if scanInputs || inputs == nil || config.helperFiles != snapshot.helperFiles {
             try await persistence().perform { directory in
                 try ShellConfigurationInputs(directory: directory, config: snapshot)
             }
@@ -450,7 +440,7 @@ extension ShellConfigurationCoordinator {
         previewConfigurations.removeAll(keepingCapacity: true)
     }
 
-    private func requestRefresh() {
+    func requestRefresh() {
         guard observation != nil else { return }
         needsRefresh = true
         guard observationTask == nil else { return }
@@ -462,7 +452,12 @@ extension ShellConfigurationCoordinator {
                 needsRefresh = false
                 do { try await refresh() }
                 catch {
-                    let paths = ShellConfigurationInputs.recoveryPaths(shellDirectory, config: config, previous: inputs)
+                    let paths = ShellConfigurationInputs.recoveryPaths(
+                        shellDirectory,
+                        config: config,
+                        previous: inputs,
+                        attempted: (error as? ShellBarLayout.Unreadable)?.helperFiles ?? []
+                    )
                     observation?.sync(paths: paths.paths, recursivePaths: paths.recursivePaths)
                     metadataError = error.localizedDescription
                 }
@@ -472,9 +467,12 @@ extension ShellConfigurationCoordinator {
 
     private func persistence() -> ShellIslandConfigWriter {
         if let writer { return writer }
-        let value = ShellIslandConfigWriter(shellDirectory: shellDirectory) { [weak self] in
+        let value = ShellIslandConfigWriter(shellDirectory: shellDirectory, confirm: { [weak self] request in
+            guard let presenter = self?.formulaConfirmation else { throw request }
+            return try await presenter.confirm(request)
+        }, reloadReady: { [weak self] in
             await self?.reloadAfterPersistence()
-        }
+        })
         writer = value
         return value
     }

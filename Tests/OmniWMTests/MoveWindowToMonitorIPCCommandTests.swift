@@ -3,6 +3,7 @@
 
 import Foundation
 @testable import OmniWM
+import OmniWMAutomation
 @testable import OmniWMCtl
 import OmniWMIPC
 import XCTest
@@ -12,7 +13,7 @@ final class MoveWindowToMonitorIPCCommandTests: XCTestCase {
 
     func testDirectionalRequestsExposeCanonicalWireContract() throws {
         for direction in directions {
-            let request = IPCCommandRequest.workspace(.moveToMonitor(direction: direction))
+            let request = IPCCommandRequest(.workspace(.moveToMonitor(direction: direction)))
 
             XCTAssertEqual(request.name, .workspace(.moveToMonitor))
             XCTAssertEqual(
@@ -74,7 +75,7 @@ final class MoveWindowToMonitorIPCCommandTests: XCTestCase {
                 return XCTFail("Expected command request")
             }
 
-            XCTAssertEqual(request, .workspace(.moveToMonitor(direction: direction)))
+            XCTAssertEqual(request, .init(.workspace(.moveToMonitor(direction: direction))))
         }
     }
 
@@ -95,24 +96,10 @@ final class MoveWindowToMonitorIPCCommandTests: XCTestCase {
                 "omniwmctl command move-to-monitor <left|right|up|down>"
             )
         )
-
-        for shell in CLIShell.allCases {
-            let script = CLICompletionGenerator.script(for: shell)
-            switch shell {
-            case .zsh,
-                 .bash:
-                XCTAssertTrue(script.contains("\"move-to-monitor\")"))
-                XCTAssertTrue(script.contains("suggestions=\"down left right up\""))
-            case .fish:
-                XCTAssertTrue(
-                    script.contains(
-                        "__fish_seen_subcommand_from command; and __fish_seen_subcommand_from move-to-monitor"
-                    )
-                )
-            case .nu:
-                XCTAssertTrue(script.contains("\"move-to-monitor\": [\"down\" \"left\" \"right\" \"up\"]"))
-            }
-        }
+        XCTAssertEqual(
+            Set(CLICompletionSelector.suggestions(words: ["omniwmctl", "command", "move-to-monitor", ""])),
+            Set(["left", "right", "up", "down"])
+        )
     }
 
     @MainActor
@@ -135,6 +122,6 @@ final class MoveWindowToMonitorIPCCommandTests: XCTestCase {
         let controller = WMController(settings: settings)
         let router = IPCCommandRouter(controller: controller, sessionToken: "test")
 
-        XCTAssertEqual(router.handle(.workspace(.moveToMonitor(direction: .right))), .notFound)
+        XCTAssertEqual(router.handle(.init(.workspace(.moveToMonitor(direction: .right)))), .notFound)
     }
 }

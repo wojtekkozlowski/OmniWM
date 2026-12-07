@@ -8,7 +8,8 @@ import OmniWMIPC
 extension WMController {
     func resolveWorkspaceForNewWindow(
         workspaceName: String? = nil,
-        axRef: AXWindowRef,
+        assignToWorkspaceForAllWindows: Bool = false,
+        axRef: AXWindowRef?,
         pid: pid_t,
         parentWindowId: UInt32? = nil,
         inheritTrackedParentWorkspace: Bool = false,
@@ -17,7 +18,7 @@ extension WMController {
         allowsFloatingSpawnPlacement: Bool = false,
         placementOrigin: WorkspacePlacementOrigin = .liveCreate,
         createPlacementContext: WindowCreatePlacementContext? = nil,
-        windowFrame: CGRect? = nil,
+        appKitFrame: CGRect? = nil,
         fallbackWorkspaceId: WorkspaceDescriptor.ID?
     ) -> WorkspacePlacementResolution {
         placementResolver.resolveWorkspacePlacement(
@@ -26,11 +27,12 @@ extension WMController {
                 pid: pid,
                 parentWindowId: parentWindowId,
                 placementMode: placementMode,
-                windowFrame: windowFrame,
+                appKitFrame: appKitFrame,
                 existingEntry: nil
             ),
             rules: WorkspacePlacementRules(
                 workspaceName: workspaceName,
+                assignToWorkspaceForAllWindows: assignToWorkspaceForAllWindows,
                 inheritTrackedParentWorkspace: inheritTrackedParentWorkspace,
                 structuralReplacementWorkspaceId: structuralReplacementWorkspaceId,
                 allowsFloatingSpawnPlacement: allowsFloatingSpawnPlacement
@@ -44,27 +46,31 @@ extension WMController {
         )
     }
 
-    func resolvedWorkspaceId(
+    func resolvedWorkspacePlacement(
         for evaluation: WindowDecisionEvaluation,
         axRef: AXWindowRef?,
         existingEntry: WindowState?,
         structuralReplacementWorkspaceId: WorkspaceDescriptor.ID? = nil,
         placementMode: TrackedWindowMode,
         placementContext: WorkspacePlacementContext,
-        windowFrame: CGRect? = nil
-    ) -> WorkspaceDescriptor.ID {
+        appKitFrame: CGRect? = nil
+    ) -> WorkspacePlacementResolution {
         let inheritTrackedParentWorkspace = shouldInheritTrackedParentWorkspace(for: evaluation)
+        let placementFrame = appKitFrame ?? WindowAdmissionGeometryEvidence.usableAppKitFrame(
+            fromWindowServer: evaluation.facts.windowServer?.frame
+        )
         return placementResolver.resolveWorkspacePlacement(
             window: WorkspacePlacementWindow(
                 axRef: axRef,
                 pid: evaluation.token.pid,
                 parentWindowId: evaluation.facts.windowServer?.parentId,
                 placementMode: placementMode,
-                windowFrame: windowFrame ?? evaluation.facts.windowServer?.frame,
+                appKitFrame: placementFrame,
                 existingEntry: existingEntry
             ),
             rules: WorkspacePlacementRules(
                 workspaceName: evaluation.decision.workspaceName,
+                assignToWorkspaceForAllWindows: evaluation.decision.assignToWorkspaceForAllWindows,
                 inheritTrackedParentWorkspace: inheritTrackedParentWorkspace,
                 structuralReplacementWorkspaceId: structuralReplacementWorkspaceId,
                 allowsFloatingSpawnPlacement: allowsFloatingSpawnPlacement(
@@ -73,6 +79,6 @@ extension WMController {
                 )
             ),
             context: placementContext
-        ).workspaceId
+        )
     }
 }

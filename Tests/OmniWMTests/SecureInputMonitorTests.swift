@@ -205,6 +205,23 @@ final class SecureInputMonitorTests: XCTestCase {
         XCTAssertFalse(controller.hotkeys.hotkeyHealthFacts().isRunning)
     }
 
+    func testSecureInputBlocksKeyboardModesWhateverThePastePauseIsSetTo() {
+        for pausesPaste in [true, false] {
+            let controller = makeController()
+            controllersToStop.append(controller)
+            controller.settings.pausePalettePasteDuringSecureInput = pausesPaste
+            XCTAssertFalse(controller.isLockScreenActive)
+            XCTAssertEqual(controller.hotkeys.isKeyboardModeArmingBlocked?(), false, "pausesPaste=\(pausesPaste)")
+            let recorder = Recorder()
+            recorder.isSecure = true
+            configure(controller.secureInputMonitor, recorder)
+            controller.serviceLifecycleManager.startSecureInputMonitor()
+
+            XCTAssertTrue(controller.secureInputMonitor.isSecureInputActive)
+            XCTAssertEqual(controller.hotkeys.isKeyboardModeArmingBlocked?(), true, "pausesPaste=\(pausesPaste)")
+        }
+    }
+
     func testSecureInputIsIndicatedOnlyWhileHotkeysAreEnabled() {
         let controller = makeController()
         controllersToStop.append(controller)
@@ -232,6 +249,25 @@ final class SecureInputMonitorTests: XCTestCase {
         controller.secureInputMonitor.refresh()
         XCTAssertFalse(controller.isSecureInputIndicated)
         XCTAssertFalse(controller.secureInputIndicator.isIndicated)
+    }
+
+    func testDisablingAutomaticExplanationStillAllowsManualPresentation() {
+        let controller = makeController()
+        controllersToStop.append(controller)
+        controller.settings.showSecureInputExplanation = false
+        let recorder = Recorder()
+        recorder.isSecure = true
+        configure(controller.secureInputMonitor, recorder)
+        controller.serviceLifecycleManager.startSecureInputMonitor()
+
+        XCTAssertTrue(controller.isSecureInputIndicated)
+        XCTAssertTrue(controller.secureInputIndicator.isIndicated)
+        XCTAssertNil(controller.secureInputIndicator.explanationTask)
+        XCTAssertFalse(controller.secureInputIndicator.isExplanationVisible)
+
+        controller.showSecureInputExplanation()
+
+        XCTAssertTrue(controller.secureInputIndicator.isExplanationVisible)
     }
 
     private func makeMonitor(_ recorder: Recorder) -> SecureInputMonitor {

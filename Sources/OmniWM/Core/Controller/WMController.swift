@@ -8,6 +8,10 @@ import OmniWMIPC
 @MainActor @Observable
 final class WMController {
     var isEnabled: Bool = true
+    var commandsEnabled: Bool {
+        _isEnabled
+    }
+
     var hotkeysEnabled: Bool = true
     private(set) var desiredEnabled: Bool = true
     private(set) var desiredHotkeysEnabled: Bool = true
@@ -26,14 +30,38 @@ final class WMController {
     @ObservationIgnored
     let windowMarkRegistry = WindowMarkRegistry()
     let hotkeys = HotkeyCenter()
+    let presentationShortcutCache: PresentationShortcutCache
+    @ObservationIgnored
+    var scriptSession = ConfigScriptSessionToken() {
+        didSet { registeredEventInput?.session = scriptSession }
+    }
+
+    @ObservationIgnored
+    weak var registeredEventInput: ConfigScriptEventInput?
+
+    @ObservationIgnored var initialPlacementPolicies = ConfigPlacementPolicies()
+    var configScript: ConfigScriptController?
+    let configScriptLoader = ConfigScriptLoader()
+    func enqueueConfigFunction(_ function: Int) -> ExternalCommandResult {
+        do {
+            return try ConfigScriptController.enqueue(function, from: &_configScript, controller: self)
+        } catch {
+            _configScript?.publishCallbackDiagnostic(error.diagnostic)
+            return .windowActionFailed
+        }
+    }
+
+    var configScriptDiagnostic: String?
     private(set) var hotkeyRegistrationFailures: [HotkeyCommand: HotkeyRegistrationFailureReason] = [:]
     private(set) var systemHyperTriggerFailure: SystemHyperTriggerFailure?
     private(set) var windowSwitcherInputAvailable = false
     var keyboardModeKind = KeyboardModeKind.normal
-    var isHyperTriggerActive: Bool {
-        hotkeys.isHyperTriggerActive
-    }
-
+    @ObservationIgnored var scriptFocusObservers = ConfigScriptFocusObservers()
+    @ObservationIgnored var scriptLifecycleObservers = ConfigScriptLifecycleObservers()
+    @ObservationIgnored var scriptModeObserver: ConfigScriptEventObservers?
+    @ObservationIgnored var scriptLayoutObserver: ConfigScriptEventObservers?
+    @ObservationIgnored
+    var userActionCount: UInt64 = 0
     let secureInputMonitor = SecureInputMonitor()
     let secureInputIndicator = SecureInputIndicatorController()
     let lockScreenObserver = LockScreenObserver()
@@ -43,6 +71,7 @@ final class WMController {
             workspaceBarManager.setShellLocked(isLockScreenActive)
             publishPointerEdgeTopology()
             if isLockScreenActive {
+                deferredNativeFullscreenFocus = nil
                 windowSwitcherControllerStorage?.dismiss()
                 hotkeys.cancelArmedKeyboardMode()
                 layoutRefreshController.suspendForLockScreen()
@@ -64,16 +93,7 @@ final class WMController {
     let traceCaptureCoordinator: RuntimeTraceCaptureCoordinator
     let appInfoCache = AppInfoCache()
     @ObservationIgnored
-    private(set) lazy var resizeOverlay = ResizeOverlayController(
-        currentFrame: { [weak self] in self?.axManager.lastAppliedFrame(for: $0.windowId) },
-        monitorFrame: { [weak self] in self?.workspaceManager.monitor(for: $0)?.frame },
-        icon: { [weak self] in self?.appInfoCache.info(for: $0.pid)?.icon },
-        requestRelayout: { [weak self] in
-            self?.layoutRefreshController.requestRelayout(reason: .staleLayoutPlan, affectedWorkspaceIds: [$0])
-        }
-    )
-    @ObservationIgnored
-    private(set) lazy var niriEdgePictures = makeEdgePictures()
+    lazy var niriEdgePictures = makeEdgePictures()
 
     @ObservationIgnored
     let workspaceBarIconResolver: WorkspaceBarIconResolver
@@ -92,13 +112,13 @@ final class WMController {
         }
     }
 
-    @ObservationIgnored
-    private(set) lazy var eventInterpreter = EventInterpreter(controller: self)
+    @ObservationIgnored private(set) lazy var eventInterpreter = EventInterpreter(controller: self)
     let focusPolicyEngine: FocusPolicyEngine
     let windowRuleEngine = WindowRuleEngine()
 
     @ObservationIgnored
     private(set) lazy var tabRailManager = TabRailManager(motionPolicy: motionPolicy, appInfoCache: appInfoCache)
+    @ObservationIgnored var deferredNativeFullscreenFocus: DeferredNativeFullscreenFocus?
     @ObservationIgnored
     lazy var nativeFullscreenPlaceholderManager: NativeFullscreenPlaceholderManager = {
         let manager = NativeFullscreenPlaceholderManager()
@@ -121,9 +141,14 @@ final class WMController {
     @ObservationIgnored
     let floatDemotionTracker = FloatDemotionTracker()
     @ObservationIgnored
-    var hiddenWorkspaceBarMonitorIds: Set<Monitor.ID> = []
-    @ObservationIgnored
-    var isWorkspaceBarRevealHeld = false
+    var hiddenWorkspaceBarMonitorIds: Set<Monitor.ID> = [] {
+        didSet { workspaceBarVisibilityRevision &+= 1 }
+    }
+
+    @ObservationIgnored private(set) var workspaceBarVisibilityRevision: UInt64 = 0
+    @ObservationIgnored var isWorkspaceBarRevealHeld = false
+    @ObservationIgnored var barWindowLayoutDemanded = false
+    @ObservationIgnored var visibleContainersDemanded = false
     @ObservationIgnored
     lazy var workspaceBarRevealMonitor: WorkspaceBarRevealMonitor = {
         let monitor = WorkspaceBarRevealMonitor()
@@ -159,37 +184,12 @@ final class WMController {
     @ObservationIgnored
     var appliedQuakeTerminalSelection: QuakeTerminalProvider?
     @ObservationIgnored
-    lazy var kittyQuickAccessTerminal: KittyQuickAccessTerminal = {
-        let terminal = KittyQuickAccessTerminal(
-            environment: .live,
-            socketPath: KittyQuickAccessTerminal.defaultSocketPath(),
-            context: { [weak self] in self?.kittyQuakeControlContext() }
-        )
-        terminal.onToggleFailure = { [weak self] problem in
-            self?.presentQuakeTerminalFailure(
-                title: String(localized: "Kitty Quake Terminal Unavailable"),
-                message: problem.message
-            )
-        }
-        return terminal
-    }()
+    lazy var kittyQuickAccessTerminal = makeKittyQuickAccessTerminal()
 
     @ObservationIgnored
-    lazy var footQuickAccessTerminal: FootQuickAccessTerminal = {
-        let terminal = FootQuickAccessTerminal(
-            environment: .live,
-            socketPath: FootQuickAccessTerminal.defaultSocketPath(),
-            context: { [weak self] in self?.footQuakeControlContext() }
-        )
-        terminal.onToggleFailure = { [weak self] problem in
-            self?.presentQuakeTerminalFailure(
-                title: String(localized: "foot Quake Terminal Unavailable"),
-                message: problem.message
-            )
-        }
-        return terminal
-    }()
+    lazy var footQuickAccessTerminal = makeFootQuickAccessTerminal()
 
+    @ObservationIgnored let appTheming = AppThemingHost()
     @ObservationIgnored
     lazy var commandPaletteController: CommandPaletteController = .init(motionPolicy: motionPolicy)
     @ObservationIgnored var windowSwitcherControllerStorage: WindowSwitcherController?
@@ -205,6 +205,9 @@ final class WMController {
         motionPolicy: motionPolicy,
         ownedWindowRegistry: ownedWindowRegistry
     )
+
+    @ObservationIgnored
+    lazy var settingsWindowController = SettingsWindowController.shared
 
     var isTransferringWindow: Bool = false
 
@@ -292,6 +295,7 @@ final class WMController {
         workspaceBarIconResolver: WorkspaceBarIconResolver? = nil
     ) {
         self.settings = settings
+        presentationShortcutCache = PresentationShortcutCache(bindings: settings.hotkeyBindings)
         appliedBorderLayoutConfig = BorderLayoutConfig(
             enabled: settings.borders.enabled,
             width: CGFloat(settings.borders.width)
@@ -319,6 +323,7 @@ final class WMController {
             workspaceBarIconResolutionRevision = 1
         }
         configureInputRouting()
+        configureMotionCallbacks()
         configureSurfaceCallbacks()
         configureWorldCallbacks()
         configureFocusAndMenuCallbacks()

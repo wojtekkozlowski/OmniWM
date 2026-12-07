@@ -7,7 +7,7 @@ import QuartzCore
 
 extension WorkspaceManager {
     @discardableResult
-    func recordReconcileEvent(_ event: WMEvent) -> ReconcileTxn {
+    func recordReconcileEvent(_ event: WMEvent, preMutate: () -> Void = {}) -> ReconcileTxn {
         if case let .viewportForgotten(workspaceIds, _) = event {
             removeAnimationMotions(for: workspaceIds)
         }
@@ -17,6 +17,7 @@ extension WorkspaceManager {
         let txn = commitWorldEvent(
             event,
             monitors: monitors,
+            preMutate: preMutate,
             resolvePlan: { plan, token, snapshot in
                 let plan = self.resolvedRestorePlan(plan, for: token, event: event, snapshot: snapshot)
                 return self.applyActionPlan(plan, to: token)
@@ -28,7 +29,7 @@ extension WorkspaceManager {
             onHostedFamilyWorkspaceChanged?(token, destination)
         }
         if txn.plan.mutatesRuntimeState || eventRequiresRuntimeInvalidation(event) {
-            noteInvalidation(for: event)
+            noteInvalidation(for: event, plan: txn.plan)
         }
         noteAuxiliaryFocusInvalidationIfNeeded(for: event, previousFocus: previousFocus, plan: txn.plan)
         if let viewportWorkspaceId {
@@ -69,7 +70,9 @@ extension WorkspaceManager {
         ) {
             plan.restoreRefresh = restoreRefresh
         }
-        if let token, let persistedHydration = plannedPersistedHydrationMutation(for: token) {
+        if plan.lifecyclePhase != .destroyed, let token,
+           let persistedHydration = plannedPersistedHydrationMutation(for: token)
+        {
             plan = mergePersistedHydration(
                 persistedHydration,
                 into: plan,

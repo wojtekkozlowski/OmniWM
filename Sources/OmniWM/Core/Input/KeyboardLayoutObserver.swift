@@ -6,14 +6,16 @@ import Foundation
 
 @MainActor
 final class KeyboardLayoutObserver {
-    static let shared = KeyboardLayoutObserver()
-
     private let center: NotificationCenter
     private var observer: (any NSObjectProtocol)?
     private var onChange: (@MainActor () -> Void)?
 
     init(notificationCenter: NotificationCenter = DistributedNotificationCenter.default()) {
         center = notificationCenter
+    }
+
+    isolated deinit {
+        if let observer { center.removeObserver(observer) }
     }
 
     func observe(_ onChange: (@MainActor () -> Void)?) {
@@ -24,10 +26,8 @@ final class KeyboardLayoutObserver {
             self.observer = nil
             return
         }
-        observer = center.addObserver(
-            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
-            object: nil,
-            queue: .main
+        observer = center.addUnsuspendedObserver(
+            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.onChange?()

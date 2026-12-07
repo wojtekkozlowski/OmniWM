@@ -49,22 +49,34 @@ extension WorkspaceManager {
         _ metadata: ManagedReplacementMetadata?,
         for token: WindowToken
     ) -> Bool {
-        guard let entry = windowQueries.entry(for: token) else {
+        guard let workspaceId = windowQueries.workspace(for: token) else {
             return false
         }
-        guard windowQueries.managedReplacementMetadata(for: token) != metadata else {
+        let oldMetadata = windowQueries.managedReplacementMetadata(for: token)
+        guard oldMetadata != metadata else {
             return false
         }
+        let shortcutFactsChanged = onRuleShortcutFactsChanged != nil && shortcutMatchFactsChanged(
+            from: oldMetadata, to: metadata
+        )
         recordReconcileEvent(
             .managedReplacementMetadataChanged(
                 token: token,
-                workspaceId: entry.workspaceId,
-                monitorId: monitorId(for: entry.workspaceId),
+                workspaceId: workspaceId,
+                monitorId: monitorId(for: workspaceId),
                 metadata: metadata,
                 source: .workspaceManager
             )
         )
+        if shortcutFactsChanged { onRuleShortcutFactsChanged?(token) }
         return true
+    }
+
+    private func shortcutMatchFactsChanged(
+        from old: ManagedReplacementMetadata?, to new: ManagedReplacementMetadata?
+    ) -> Bool {
+        old?.bundleId != new?.bundleId || old?.role != new?.role
+            || old?.subrole != new?.subrole || old?.title != new?.title
     }
 
     @discardableResult
@@ -144,11 +156,13 @@ extension WorkspaceManager {
         _ admissionHints: ManagedWindowAdmissionHints,
         for token: WindowToken
     ) -> Bool {
-        guard let entry = windowQueries.entry(for: token), entry.admissionHints != admissionHints else { return false }
+        guard let (workspaceId, currentHints) = windowQueries.withEntry(token, { ($0.workspaceId, $0.admissionHints) }),
+              currentHints != admissionHints
+        else { return false }
         recordReconcileEvent(
             .windowAdmissionHintsChanged(
                 token: token,
-                workspaceId: entry.workspaceId,
+                workspaceId: workspaceId,
                 admissionHints: admissionHints,
                 source: .workspaceManager
             )

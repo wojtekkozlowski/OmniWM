@@ -56,17 +56,97 @@ final class AppRuleTests: XCTestCase {
         }
     }
 
-    func testInitialContainerPrimarySpanRoundTripsThroughTOML() throws {
+    func testScratchpadRoundTripsThroughJSONAndLuau() throws {
+        let rule = AppRule(bundleId: "com.test.app", scratchpad: 3)
+        let json = try JSONDecoder().decode(AppRule.self, from: JSONEncoder().encode(rule))
+        XCTAssertEqual(json.scratchpad, 3)
+
+        var export = SettingsExport.defaults()
+        export.appRules = [rule]
+        let data = try SettingsLuauDocument.initialSource(export)
+        let source = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(source.contains("scratchpad = 3"))
+        XCTAssertEqual(try SettingsLuauFixture.decode(data).appRules.first?.scratchpad, 3)
+    }
+
+    @MainActor
+    func testWorkspaceAssignmentForAllWindowsRoundTripsThroughEditorAndLuau() throws {
+        let oldRule = AppRule(bundleId: "com.test.app", assignToWorkspace: "32")
+        var settings = SettingsExport.defaults()
+        settings.appRules = [oldRule]
+        let original = try SettingsLuauDocument.initialSource(settings)
+        let loaded = try XCTUnwrap(SettingsLuauFixture.decode(original).appRules.first)
+        var draft = AppRuleDraft(rule: loaded)
+        XCTAssertFalse(draft.assignToWorkspaceForAllWindows)
+
+        draft.assignToWorkspaceForAllWindows = true
+        XCTAssertFalse(draft.represents(loaded))
+        settings.appRules = [draft.makeRule()]
+        let enabled = try SettingsLuauFixture.editing(original, to: settings)
+        let enabledRule = try XCTUnwrap(SettingsLuauFixture.decode(enabled).appRules.first)
+        XCTAssertTrue(AppRuleDraft(rule: enabledRule).assignToWorkspaceForAllWindows)
+        XCTAssertEqual(IPCRuleProjection.definition(from: enabledRule).assignToWorkspaceForAllWindows, true)
+
+        draft.assignToWorkspaceForAllWindows = false
+        settings.appRules = [draft.makeRule()]
+        let disabled = try SettingsLuauFixture.editing(enabled, to: settings)
+        XCTAssertFalse(String(decoding: disabled, as: UTF8.self).contains("assignToWorkspaceForAllWindows"))
+        XCTAssertEqual(try SettingsLuauFixture.decode(disabled).appRules.first, loaded)
+    }
+
+    func testValidScratchpadRequiresRangeAndNoConflict() {
+        let slots = ScratchpadIndex.range
+        for slot in [slots.lowerBound, slots.upperBound] {
+            XCTAssertEqual(AppRule(bundleId: "a", scratchpad: slot).validScratchpad?.rawValue, slot)
+        }
+        for slot in [slots.lowerBound - 1, slots.upperBound + 1] {
+            XCTAssertNil(AppRule(bundleId: "a", scratchpad: slot).validScratchpad)
+        }
+        XCTAssertNil(AppRule(bundleId: "a", assignToWorkspace: "2", scratchpad: 2).validScratchpad)
+        XCTAssertNil(AppRule(bundleId: "a", layout: .tile, scratchpad: 2).validScratchpad)
+        XCTAssertEqual(AppRule(bundleId: "a", layout: .float, scratchpad: 2).validScratchpad, 2)
+    }
+
+    func testScratchpadConflict() {
+        XCTAssertNil(AppRule(bundleId: "a").scratchpadConflict)
+        XCTAssertNil(AppRule(bundleId: "a", scratchpad: 2).scratchpadConflict)
+        XCTAssertEqual(
+            AppRule(bundleId: "a", assignToWorkspace: "2", scratchpad: 2).scratchpadConflict,
+            .assignToWorkspace
+        )
+        XCTAssertEqual(
+            AppRule(bundleId: "a", layout: .tile, assignToWorkspace: "2", scratchpad: 2).scratchpadConflict,
+            .assignToWorkspace
+        )
+        XCTAssertEqual(AppRule(bundleId: "a", layout: .tile, scratchpad: 2).scratchpadConflict, .tileLayout)
+        XCTAssertNil(AppRule(bundleId: "a", layout: .tile).scratchpadConflict)
+    }
+
+    func testWhitespaceWorkspaceDoesNotConflictWithScratchpad() {
+        let rule = AppRule(bundleId: "a", assignToWorkspace: "  ", scratchpad: 2)
+        XCTAssertNil(rule.scratchpadConflict)
+        XCTAssertEqual(rule.validScratchpad, 2)
+        XCTAssertNil(AppRuleDraftValidation.scratchpadError(for: rule))
+    }
+
+    func testScratchpadEffectCountsOnlyWhenValid() {
+        XCTAssertTrue(AppRule(bundleId: "a", scratchpad: 2).hasEffect)
+        let outOfRange = AppRule(bundleId: "a", scratchpad: ScratchpadIndex.range.upperBound + 1)
+        XCTAssertFalse(outOfRange.hasEffect)
+        XCTAssertTrue(outOfRange.hasAnyRule)
+    }
+
+    func testInitialContainerPrimarySpanRoundTripsThroughLuau() throws {
         var export = SettingsExport.defaults()
         export.appRules = [AppRule(bundleId: "com.test.app", initialContainerPrimarySpan: 0.5)]
 
-        let data = try SettingsTOMLCodec.encode(export)
-        let toml = try XCTUnwrap(String(data: data, encoding: .utf8))
-        XCTAssertTrue(toml.contains("initialContainerPrimarySpan = 0.5"))
-        XCTAssertEqual(try SettingsTOMLCodec.decode(data).appRules.first?.initialContainerPrimarySpan, 0.5)
+        let data = try SettingsLuauDocument.initialSource(export)
+        let source = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(source.contains("initialContainerPrimarySpan = 0.5"))
+        XCTAssertEqual(try SettingsLuauFixture.decode(data).appRules.first?.initialContainerPrimarySpan, 0.5)
     }
 
-    func testNilInitialContainerPrimarySpanIsOmittedFromJSONAndTOML() throws {
+    func testNilInitialContainerPrimarySpanIsOmittedFromJSONAndLuau() throws {
         let rule = AppRule(bundleId: "com.test.app", layout: .float)
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(rule)) as? [String: Any]
@@ -75,13 +155,13 @@ final class AppRuleTests: XCTestCase {
 
         var export = SettingsExport.defaults()
         export.appRules = [rule]
-        let tomlData = try SettingsTOMLCodec.encode(export)
-        let toml = try XCTUnwrap(String(data: tomlData, encoding: .utf8))
-        XCTAssertFalse(toml.contains("initialContainerPrimarySpan"))
-        XCTAssertNil(try SettingsTOMLCodec.decode(tomlData).appRules.first?.initialContainerPrimarySpan)
+        let sourceData = try SettingsLuauDocument.initialSource(export)
+        let source = try XCTUnwrap(String(data: sourceData, encoding: .utf8))
+        XCTAssertFalse(source.contains("initialContainerPrimarySpan"))
+        XCTAssertNil(try SettingsLuauFixture.decode(sourceData).appRules.first?.initialContainerPrimarySpan)
     }
 
-    func testLegacyInitialColumnWidthTOMLKeyIsIgnoredAndDiagnosed() throws {
+    func testLegacyInitialColumnWidthLuauKeyIsRejected() throws {
         var export = SettingsExport.defaults()
         export.appRules = [
             AppRule(
@@ -90,7 +170,7 @@ final class AppRuleTests: XCTestCase {
                 initialContainerPrimarySpan: 0.5
             )
         ]
-        let canonical = String(decoding: try SettingsTOMLCodec.encode(export), as: UTF8.self)
+        let canonical = String(decoding: try SettingsLuauDocument.initialSource(export), as: UTF8.self)
         let legacy = Data(
             canonical.replacingOccurrences(
                 of: "initialContainerPrimarySpan",
@@ -98,13 +178,12 @@ final class AppRuleTests: XCTestCase {
             ).utf8
         )
 
-        let decoded = try SettingsTOMLCodec.decode(legacy)
-
-        XCTAssertNil(decoded.appRules.first?.initialContainerPrimarySpan)
-        XCTAssertEqual(
-            SettingsTOMLCodec.unknownKeyPaths(in: legacy),
-            ["appRules[0].initialColumnWidth"]
-        )
+        XCTAssertThrowsError(try SettingsLuauFixture.decode(legacy)) { error in
+            XCTAssertTrue(
+                error.localizedDescription.contains("appRules[0].initialColumnWidth"),
+                error.localizedDescription
+            )
+        }
     }
 
     @MainActor
@@ -137,7 +216,7 @@ final class AppRuleTests: XCTestCase {
     func testIPCProjectionRoundTripsInitialContainerPrimarySpan() {
         let rule = AppRule(bundleId: "com.test.app", initialContainerPrimarySpan: 0.5)
         let definition = IPCRuleProjection.definition(from: rule)
-        let projectedRule = IPCRuleProjection.appRule(from: definition, id: rule.id)
+        let projectedRule = AppRule(definition: definition, id: rule.id)
         let snapshot = IPCRuleProjection.snapshot(
             from: projectedRule,
             position: 1,
@@ -161,6 +240,54 @@ final class AppRuleTests: XCTestCase {
 
         XCTAssertFalse(snapshot.isValid)
         XCTAssertTrue(snapshot.validationMessages.contains { $0.hasPrefix("Initial container primary span") })
+    }
+
+    @MainActor
+    func testIPCProjectionRoundTripsScratchpad() {
+        let rule = AppRule(bundleId: "com.test.app", scratchpad: 4)
+        let definition = IPCRuleProjection.definition(from: rule)
+        let projectedRule = AppRule(definition: definition, id: rule.id)
+        let snapshot = IPCRuleProjection.snapshot(
+            from: projectedRule,
+            position: 1,
+            invalidRegexMessagesByRuleId: [:]
+        )
+
+        XCTAssertEqual(definition.scratchpad, 4)
+        XCTAssertEqual(projectedRule, rule)
+        XCTAssertEqual(snapshot.scratchpad, 4)
+        XCTAssertTrue(snapshot.isValid)
+    }
+
+    @MainActor
+    func testIPCProjectionReportsLuauLoadedInvalidScratchpadWithRawValue() throws {
+        let cases: [(rule: AppRule, message: String)] = [
+            (
+                AppRule(bundleId: "com.test.app", scratchpad: ScratchpadIndex.range.upperBound + 1),
+                "Scratchpad must be a slot from 1 to 10"
+            ),
+            (
+                AppRule(bundleId: "com.test.app", assignToWorkspace: "2", scratchpad: 3),
+                "Choose a scratchpad or a workspace, not both"
+            ),
+            (
+                AppRule(bundleId: "com.test.app", layout: .tile, scratchpad: 3),
+                "Scratchpad windows float, so the layout can't be Tile"
+            )
+        ]
+        for testCase in cases {
+            var export = SettingsExport.defaults()
+            export.appRules = [testCase.rule]
+            let loaded = try XCTUnwrap(
+                SettingsLuauFixture.decode(SettingsLuauDocument.initialSource(export)).appRules.first
+            )
+
+            let snapshot = IPCRuleProjection.snapshot(from: loaded, position: 1, invalidRegexMessagesByRuleId: [:])
+
+            XCTAssertEqual(snapshot.scratchpad, testCase.rule.scratchpad)
+            XCTAssertFalse(snapshot.isValid)
+            XCTAssertTrue(snapshot.validationMessages.contains(testCase.message), testCase.message)
+        }
     }
 
     func testDraftDefaultsAndRoundTripsInitialContainerPrimarySpan() {
@@ -238,6 +365,74 @@ final class AppRuleTests: XCTestCase {
         changed.initialContainerPrimarySpan = .infinity
         XCTAssertNotEqual(changed, rhs)
         XCTAssertFalse(changed.represents(rule))
+    }
+
+    func testDraftDefaultsAndRoundTripsScratchpad() {
+        let emptyDraft = AppRuleDraft()
+        XCTAssertFalse(emptyDraft.scratchpadEnabled)
+        XCTAssertEqual(emptyDraft.scratchpad, 1)
+        XCTAssertNil(emptyDraft.makeRule().scratchpad)
+
+        let rule = AppRule(bundleId: "com.test.app", scratchpad: 4)
+        let draft = AppRuleDraft(rule: rule)
+        XCTAssertTrue(draft.scratchpadEnabled)
+        XCTAssertEqual(draft.scratchpad, 4)
+        XCTAssertEqual(draft.makeRule(), rule)
+        XCTAssertTrue(draft.represents(rule))
+    }
+
+    func testDisabledDraftScratchpadIsOmittedFromRule() {
+        var draft = AppRuleDraft(rule: AppRule(bundleId: "com.test.app", scratchpad: 4))
+        draft.scratchpadEnabled = false
+
+        XCTAssertNil(draft.makeRule().scratchpad)
+        XCTAssertNotEqual(draft, AppRuleDraft(rule: AppRule(bundleId: "com.test.app", scratchpad: 4)))
+    }
+
+    func testScratchpadOnlyDraftIsValid() {
+        var draft = AppRuleDraft(bundleId: "com.test.app")
+        draft.scratchpadEnabled = true
+        draft.scratchpad = ScratchpadIndex.range.upperBound
+
+        XCTAssertNil(draft.scratchpadError)
+        XCTAssertNil(draft.effectHint)
+        XCTAssertTrue(draft.isValid)
+    }
+
+    func testDraftScratchpadWithWorkspaceIsInvalid() {
+        var draft = AppRuleDraft(bundleId: "com.test.app")
+        draft.scratchpadEnabled = true
+        draft.scratchpad = 2
+        draft.assignToWorkspaceEnabled = true
+        draft.assignToWorkspace = "3"
+
+        XCTAssertEqual(draft.scratchpadError, "Choose a scratchpad or a workspace, not both")
+        XCTAssertFalse(draft.isValid)
+    }
+
+    func testDraftScratchpadWithTileLayoutIsInvalid() {
+        var draft = AppRuleDraft(bundleId: "com.test.app")
+        draft.scratchpadEnabled = true
+        draft.scratchpad = 2
+        draft.layoutAction = .tile
+
+        XCTAssertEqual(draft.scratchpadError, "Scratchpad windows float, so the layout can't be Tile")
+        XCTAssertFalse(draft.isValid)
+
+        draft.layoutAction = .float
+        XCTAssertNil(draft.scratchpadError)
+        XCTAssertTrue(draft.isValid)
+    }
+
+    func testDraftScratchpadOutsideSlotRangeIsInvalid() {
+        for value in [0, 11] {
+            var draft = AppRuleDraft(rule: AppRule(bundleId: "com.test.app", scratchpad: value))
+            XCTAssertEqual(draft.scratchpadError, "Scratchpad must be a slot from 1 to 10")
+            XCTAssertFalse(draft.isValid)
+
+            draft.scratchpadEnabled = false
+            XCTAssertNil(draft.scratchpadError)
+        }
     }
 
     private func populatedDraft() -> AppRuleDraft {

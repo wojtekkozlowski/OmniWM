@@ -5,6 +5,10 @@ import AppKit
 import Foundation
 
 extension MouseEventHandler {
+    var isCarryingWindowByGesture: Bool {
+        state.activeInteractionSource == .trackpadGesture && state.isMoving
+    }
+
     var isInputSuppressed: Bool {
         guard let controller else { return true }
         return controller.isLockScreenActive || controller.isFrontmostAppLockScreen()
@@ -32,7 +36,7 @@ extension MouseEventHandler {
     }
 
     var steadyTouchFrameFloor: Int {
-        guard state.gesturePhase == .idle, let config = trackpadGestureConfig else { return 0 }
+        guard tapInputs.gesturePhase == .idle, let config = trackpadGestureConfig else { return 0 }
         return config.minimumFingerCount
     }
 
@@ -72,13 +76,22 @@ extension MouseEventHandler {
         modifiers: CGEventFlags,
         button: MouseButton = .left,
         windowIdUnderPointer: Int? = nil,
-        windowServerFramesAtMouseDown: [WindowToken: CGRect]? = nil
+        windowServerFramesAtMouseDown: [WindowToken: CGRect]? = nil,
+        scriptGeometryPress: ScriptGeometryPressCapture? = nil,
+        strip: PressedStrip? = nil
     ) -> Bool {
         guard !isInputSuppressed else {
             handleInputSuppressionBegan()
             return false
         }
-        guard controller != nil else { return false }
+        guard controller != nil, !isCarryingWindowByGesture else { return false }
+        controller?.noteUserAction()
+        if button == .left {
+            cancelScriptGeometryPress()
+            state.leftPressLocation = location
+            state.leftPressModifiers = modifiers
+            state.leftPressWasDragged = false
+        }
         let blocked = shouldBlockOwnWindowInput(at: location, windowIdUnderPointer: windowIdUnderPointer)
         if MouseTrace.shared.isActive {
             let geometric = controller?.ownedWindowRegistry.containsGeometric(point: location) ?? false
@@ -97,13 +110,18 @@ extension MouseEventHandler {
         if button == .left {
             clearNativeTitleBarDrag()
         }
-        return handleMouseDownFromTap(
+        let suppress = handleMouseDownFromTap(
             at: location,
             modifiers: modifiers,
             button: button,
             windowIdUnderPointer: windowIdUnderPointer,
-            windowServerFramesAtMouseDown: windowServerFramesAtMouseDown
+            windowServerFramesAtMouseDown: windowServerFramesAtMouseDown,
+            strip: strip
         )
+        if button == .left, let scriptGeometryPress {
+            beginScriptGeometryPress(scriptGeometryPress, windowServerFrames: windowServerFramesAtMouseDown)
+        }
+        return suppress
     }
 
     func dispatchMouseDragged(at location: CGPoint, button: MouseButton = .left) {
@@ -111,10 +129,11 @@ extension MouseEventHandler {
             handleInputSuppressionBegan()
             return
         }
+        guard !isCarryingWindowByGesture else { return }
         warpDraggedPointer(at: location)
         controller?.workspaceBarManager.handleAutoHideMouseMoved(at: location)
         confirmNativeMouseDrag(at: location, button: button)
-        if !isCapturedInteraction(button), shouldBlockOwnWindowInput(at: location) {
+        if ownWindowInterruptsDrag(button, at: location) {
             cancelActiveMouseInteraction()
             return
         }
@@ -122,6 +141,9 @@ extension MouseEventHandler {
     }
 
     func dispatchMouseUp(at location: CGPoint, button: MouseButton = .left) {
+        if button == .left, !isCarryingWindowByGesture {
+            releaseEdgeResizeHold()
+        }
         if state.parkingEdgePressButton == button {
             state.parkingEdgePressButton = nil
         }
@@ -129,11 +151,23 @@ extension MouseEventHandler {
             handleInputSuppressionBegan()
             return
         }
+        guard !isCarryingWindowByGesture else { return }
+        if button == .left {
+            state.leftReleaseLocation = location
+            releaseScriptGeometryPressIfNeeded()
+        }
         markNativeTitleBarDragFallbackReleased(button: button, at: location)
         finishNativeTitleBarDragIfNeeded(button: button)
+        if button == .left {
+            endCarriedWindowMove(at: location)
+            runDeferredClickScroll()
+        }
         if !isCapturedInteraction(button), shouldBlockOwnWindowInput(at: location) {
             cancelActiveMouseInteraction()
             return
+        }
+        if button == .left, !state.isMoving, !state.isResizing {
+            controller?.surfaceReconciler.recheckBorderOrderingAfterMouseUp(at: location)
         }
         handleMouseUpFromTap(at: location, button: button)
     }
@@ -161,9 +195,9 @@ extension MouseEventHandler {
     }
 
     func receiveTapOtherMouseButton(type: CGEventType, button: Int64, modifiers: CGEventFlags = []) -> Bool {
-        if state.capturedOtherMouseButton == button {
+        if tapInputs.capturedOtherMouseButton == button {
             if type == .otherMouseUp {
-                state.capturedOtherMouseButton = nil
+                tapInputs.capturedOtherMouseButton = nil
             }
             return true
         }
@@ -174,7 +208,7 @@ extension MouseEventHandler {
         guard canCaptureOtherMouseButton(controller),
               controller.hotkeys.dispatchMouseButton(button, flags: modifiers)
         else { return false }
-        state.capturedOtherMouseButton = button
+        tapInputs.capturedOtherMouseButton = button
         return true
     }
 
@@ -190,14 +224,14 @@ extension MouseEventHandler {
         guard canCaptureOtherMouseButton(controller), !isTrackpadSwipeSessionActive,
               !nativeTitleBarDragBlocksOverview, !state.awaitsNativeTitleBarDragTarget
         else { return false }
-        state.capturedOtherMouseButton = button
+        tapInputs.capturedOtherMouseButton = button
         controller.windowActionHandler.toggleOverview()
         return true
     }
 
     private func canCaptureOtherMouseButton(_ controller: WMController) -> Bool {
         controller.isEnabled && !isInputSuppressed
-            && state.capturedOtherMouseButton == nil && state.capturedInteractionButton == nil
+            && tapInputs.capturedOtherMouseButton == nil && tapInputs.capturedInteractionButton == nil
             && !state.isMoving && !state.isResizing
     }
 
@@ -206,15 +240,59 @@ extension MouseEventHandler {
         at location: CGPoint,
         modifiers: CGEventFlags,
         button: MouseButton = .left,
-        windowServerFramesAtMouseDown: [WindowToken: CGRect]? = nil
+        clickCount: Int64 = 1,
+        queuedLeftPress: LeftMouseDownIntake? = nil,
+        authoritative: Bool = false
     ) -> Bool {
+        if isCarryingWindowByGesture, !isInputSuppressed { return false }
         if let latched = state.parkingEdgePressButton,
            latched == button || pressedMouseButtonsProvider() & latched.pressedMask == 0
         {
             state.parkingEdgePressButton = nil
         }
-        if shouldBlockOwnWindowInput(at: location) {
-            dropPendingTapEvents()
+        let blocked = shouldBlockOwnWindowInput(at: location)
+        prepareForMouseDown(button, blocked: blocked, queued: queuedLeftPress != nil)
+        var strip = button == .left ? pressedStrip(at: location) : nil
+        if button == .left {
+            armFusionDoubleClick(at: location, modifiers: modifiers, clickCount: clickCount, in: &strip)
+        }
+        if authoritative, button == .left, clickCount == 2,
+           handleFusionDoubleClick(at: location, modifiers: modifiers)
+        {
+            return true
+        }
+        let scriptGeometryPress: ScriptGeometryPressCapture? = if let press = queuedLeftPress,
+                                                                  press.scriptGeometryGeneration != 0
+        {
+            .init(
+                generation: press.scriptGeometryGeneration,
+                timestamp: press.timestamp,
+                windowID: press.scriptGeometryWindowID == 0 ? nil : Int(press.scriptGeometryWindowID),
+                annotatedWindowID: press.dragTarget?.windowId
+            )
+        } else {
+            nil
+        }
+        let suppress = dispatchMouseDown(
+            at: location,
+            modifiers: modifiers,
+            button: button,
+            windowServerFramesAtMouseDown: queuedLeftPress?.windowServerFrames,
+            scriptGeometryPress: scriptGeometryPress,
+            strip: strip
+        )
+        if !blocked, let queuedLeftPress, state.awaitsNativeTitleBarDragTarget {
+            state.nativeTitleBarDragPressTimestamp = queuedLeftPress.timestamp
+            if let target = queuedLeftPress.dragTarget {
+                dispatchAnnotatedLeftMouseDragged(at: target.location, windowIdUnderPointer: target.windowId)
+            }
+        }
+        return suppress
+    }
+
+    private func prepareForMouseDown(_ button: MouseButton, blocked: Bool, queued: Bool) {
+        if blocked {
+            if !queued { dropPendingTapMovement() }
             if button == .left, !isInputSuppressed,
                state.nativeTitleBarDrag == nil,
                state.awaitsNativeTitleBarDragTarget,
@@ -223,24 +301,31 @@ extension MouseEventHandler {
                 retireNativeTitleBarDragAtInputBoundary()
             }
         } else {
-            flushQueuedTapEventsBeforeImmediateDispatch()
+            if !queued { flushQueuedTapEventsBeforeImmediateDispatch() }
             if button == .left, !isInputSuppressed {
+                state.liveDropScroll = nil
                 retireNativeTitleBarDragAtInputBoundary()
             }
         }
-        return dispatchMouseDown(
-            at: location,
-            modifiers: modifiers,
-            button: button,
-            windowServerFramesAtMouseDown: windowServerFramesAtMouseDown
-        )
     }
 
     func receiveTapMouseDragged(at location: CGPoint, button: MouseButton = .left) {
         if !isInputSuppressed {
+            guard !isCarryingWindowByGesture else { return }
             confirmNativeMouseDrag(at: location, button: button)
         }
         EventIntake.post(.mouseDragged(button: button, location: location))
+    }
+
+    func dispatchAnnotatedLeftMouseDragged(
+        at location: CGPoint, windowIdUnderPointer: Int?, timestamp: CGEventTimestamp? = nil
+    ) {
+        if let timestamp, let windowIdUnderPointer {
+            recordScriptGeometryDragTarget(windowIdUnderPointer, at: location, timestamp: timestamp)
+        }
+        guard state.awaitsNativeTitleBarDragTarget else { return }
+        if isCapturingPerformance { recordCGEvent(.leftMouseDragged) }
+        receiveAnnotatedNativeMouseDragged(at: location, windowIdUnderPointer: windowIdUnderPointer)
     }
 
     func receiveAnnotatedNativeMouseDragged(at location: CGPoint, windowIdUnderPointer: Int?) {
@@ -250,6 +335,14 @@ extension MouseEventHandler {
               let entry = controller?.workspaceManager.entry(forWindowId: windowIdUnderPointer),
               entry.mode == .tiling
         else {
+            if state.awaitsNativeTitleBarDragTarget, state.nativeTitleBarDrag == nil {
+                let entry = windowIdUnderPointer.flatMap { controller?.workspaceManager.entry(forWindowId: $0) }
+                traceLiveDragDecline(
+                    "annotated-drag windowUnderPointer=\(windowIdUnderPointer.map(String.init) ?? "nil") "
+                        + "managed=\(entry != nil) mode=\(entry.map { "\($0.mode)" } ?? "-") "
+                        + "fallback=\(TraceFormat.token(state.nativeTitleBarDragFallbackToken))"
+                )
+            }
             if windowIdUnderPointer != nil || state.nativeTitleBarDragFallbackReleased {
                 rejectNativeTitleBarDragTarget()
             }
@@ -273,107 +366,22 @@ extension MouseEventHandler {
         if released { finishNativeTitleBarDragIfNeeded(button: .left) }
     }
 
-    func receiveTapMouseUp(at location: CGPoint, button: MouseButton = .left) {
+    func receiveTapMouseUp(at location: CGPoint, button: MouseButton = .left, drainPendingEvents: Bool = true) {
+        if isCarryingWindowByGesture, !isInputSuppressed { return }
         markNativeTitleBarDragFallbackReleased(button: button, at: location)
         defer {
-            if state.capturedInteractionButton == button {
-                state.capturedInteractionButton = nil
+            if tapInputs.capturedInteractionButton == button {
+                tapInputs.capturedInteractionButton = nil
             }
         }
-        if !isCapturedInteraction(button), shouldBlockOwnWindowInput(at: location) {
-            dropPendingTapEvents()
-        } else {
-            flushQueuedTapEventsBeforeImmediateDispatch()
+        if drainPendingEvents {
+            if !isCapturedInteraction(button), shouldBlockOwnWindowInput(at: location) {
+                dropPendingTapMovement()
+            } else {
+                flushQueuedTapEventsBeforeImmediateDispatch()
+            }
         }
         dispatchMouseUp(at: location, button: button)
-    }
-
-    func receiveTapScrollWheel(
-        _ payload: MouseScrollIntake,
-        traceMetadata: TrackpadScrollTrace.ScrollMetadata? = nil
-    ) -> Bool {
-        let traceSender = traceMetadata?.senderId ?? payload.senderId
-        let before = TrackpadScrollTrace.shared.isActive ? trackpadTraceState(senderId: traceSender) : nil
-        var decision = ScrollDecision.inputSuppressed
-        defer {
-            if let before {
-                TrackpadScrollTrace.record(.scroll(.init(
-                    payload: payload, metadata: traceMetadata, decision: decision,
-                    before: before, after: trackpadTraceState(senderId: traceSender)
-                )))
-            }
-        }
-        guard !isInputSuppressed else {
-            handleInputSuppressionBegan()
-            return false
-        }
-        if payload.phase == 0, payload.momentumPhase == 0, payload.isContinuous,
-           let senderId = payload.senderId, senderId != 0
-        {
-            drainTrackpadFrames(for: senderId, at: payload.location)
-            if consumesTrackpadSession(senderId: senderId) {
-                recordDroppedTrackpadScroll()
-                decision = .ownedSession
-                return true
-            }
-        }
-        decision = scrollDecision(
-            at: payload.location,
-            momentumPhase: payload.momentumPhase,
-            phase: payload.phase,
-            modifiers: payload.modifiers
-        )
-        let suppress = decision.suppresses
-        if suppress, MouseTrace.shared.isActive {
-            MouseTrace.record("tap: scroll suppressed loc=\(TraceFormat.point(payload.location))")
-        }
-        if payload.momentumPhase == 0, payload.phase == 0 {
-            EventIntake.post(.mouseScroll(payload))
-        } else {
-            recordDroppedTrackpadScroll()
-        }
-        return suppress
-    }
-
-    private func scrollDecision(
-        at location: CGPoint,
-        momentumPhase: UInt32,
-        phase: UInt32,
-        modifiers: CGEventFlags
-    ) -> ScrollDecision {
-        let isTrackpad = momentumPhase != 0 || phase != 0
-        if isTrackpad { return trackpadScrollDecision(momentumPhase: momentumPhase, phase: phase) }
-
-        guard let controller, controller.isEnabled,
-              controller.settings.effectiveTrackpadGesturesEnabled
-        else {
-            return .wheelDisabled
-        }
-        if controller.isOverviewOpen() { return .overview }
-        if shouldBlockOwnWindowGestureInput(at: location) { return .ownWindow }
-        guard !state.isResizing, !state.isMoving else { return .windowInteraction }
-        guard controller.settings.gestures.scrollEnabled else { return .wheelDisabled }
-        let requiredModifiers = controller.settings.gestures.scrollModifierKey.cgEventFlag
-        guard Self.mouseWheelModifiersMatch(modifiers, required: requiredModifiers) else { return .modifierMismatch }
-        return resolveScrollContext(at: location) != nil ? .wheelBinding : .wheelUnclaimed
-    }
-
-    private func trackpadScrollDecision(momentumPhase: UInt32, phase: UInt32) -> ScrollDecision {
-        if isTrackpadSwipeSessionActive {
-            if phase == CGScrollPhase.began.rawValue { state.suppressTrackpadMomentumScroll = false }
-            return .activeGesture
-        }
-        if state.consumeTrackpadScrollUntilAllTouchesLift { return .liftLatch }
-        if state.suppressTrackpadMomentumScroll {
-            if momentumPhase != 0 { return .momentumTail }
-            if phase == CGScrollPhase.ended.rawValue || phase == CGScrollPhase.cancelled.rawValue {
-                return .terminalTail
-            }
-            guard phase == CGScrollPhase.began.rawValue else { return .momentumTail }
-            state.suppressTrackpadMomentumScroll = false
-            return .freshPhase
-        }
-        return .trackpadUnclaimed
     }
 
     func receiveTapGestureEvent(_ snapshot: GestureEventSnapshot) {
@@ -396,7 +404,7 @@ extension MouseEventHandler {
         }
         guard shouldProcessGestureFrame(snapshot) else { return }
         if shouldBlockOwnWindowGestureInput(at: snapshot.location) {
-            dropPendingTapEvents()
+            dropPendingTapMovement()
         } else {
             flushQueuedTapEventsBeforeImmediateDispatch()
         }
@@ -405,11 +413,11 @@ extension MouseEventHandler {
     }
 
     private func shouldProcessGestureFrame(_ snapshot: GestureEventSnapshot) -> Bool {
-        guard state.gesturePhase == .idle else { return true }
+        guard tapInputs.gesturePhase == .idle else { return true }
         let activeTouchCount = Self.activeTouchCount(in: snapshot.touches)
         guard activeTouchCount > 0 else {
             state.suppressGestureStartUntilAllTouchesLift = false
-            state.consumeTrackpadScrollUntilAllTouchesLift = false
+            tapInputs.consumeTrackpadScrollUntilAllTouchesLift = false
             return true
         }
         if state.suppressGestureStartUntilAllTouchesLift { return false }
@@ -422,11 +430,15 @@ extension MouseEventHandler {
     }
 
     func dropPendingTapEvents() {
-        controller?.eventIntake.removePendingMouseEvents()
+        eventIntake.removePendingMouseEvents(includingButtons: true)
+    }
+
+    private func dropPendingTapMovement() {
+        eventIntake.removePendingMouseEvents(includingButtons: false)
     }
 
     private func flushQueuedTapEventsBeforeImmediateDispatch() {
-        controller?.eventIntake.drainNow()
+        eventIntake.drainNow()
     }
 
     func dispatchQueuedMouseDragged(at location: CGPoint, button: MouseButton) {
@@ -434,14 +446,20 @@ extension MouseEventHandler {
             handleInputSuppressionBegan()
             return
         }
+        guard !isCarryingWindowByGesture else { return }
         warpDraggedPointer(at: location)
         controller?.workspaceBarManager.handleAutoHideMouseMoved(at: location)
         confirmNativeMouseDrag(at: location, button: button)
-        if !isCapturedInteraction(button), shouldBlockOwnWindowInput(at: location) {
+        if ownWindowInterruptsDrag(button, at: location) {
             cancelActiveMouseInteraction()
             return
         }
         handleMouseDraggedFromTap(at: location, button: button, requirePressedButtonCheck: false)
+    }
+
+    private func ownWindowInterruptsDrag(_ button: MouseButton, at location: CGPoint) -> Bool {
+        !isCapturedInteraction(button) && !isLiveColumnDragActive && liveDragSession?.carriedWindow == nil
+            && shouldBlockOwnWindowInput(at: location)
     }
 
     private func warpDraggedPointer(at location: CGPoint) {

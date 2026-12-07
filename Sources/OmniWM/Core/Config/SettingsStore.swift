@@ -25,42 +25,32 @@ final class SettingsStore {
     private let runtimeState: RuntimeStateStore
     private let autosaveEnabled: Bool
     private(set) var isApplyingExport = false
+    @ObservationIgnored private var restoringFormulaDraft = false
     private var isApplyingRuntimeState = false
     @ObservationIgnored private var lastEffectiveTrackpadAvailability: Bool?
     @ObservationIgnored private(set) var layoutConfigurationRevision: UInt64 = 0
 
-    var effectiveTrackpadGesturesEnabled: Bool {
-        gestures.scrollEnabled || gestures.workspaceSwipeEnabled ||
-            (gestures.overviewGestureEnabled && overview.enabled) ||
-            gestures.windowMoveEnabled || gestures.windowResizeEnabled
-    }
-
     var onIPCEnabledChanged: (@MainActor (Bool) -> Void)?
+    var onSlideWorkspaceSwitchesChanged: (@MainActor () -> Void)?
+    var onShowSecureInputExplanationChanged: (@MainActor (Bool) -> Void)?
     var onExternalSettingsReloaded: (@MainActor () -> Void)?
+    var onConfirmedSettingsEdit: (@MainActor () -> Void)?
     var onConfigNoticeChanged: (@MainActor () -> Void)?
+    var onConfigScriptNoticeChanged: (@MainActor () -> Void)?
     var onTrackpadGestureAvailabilityChanged: (@MainActor (Bool) -> Void)?
     var onPointerSettingsChanged: (@MainActor () -> Void)?
     var onDynamicHotkeysChanged: (@MainActor () -> Void)?
     var liveWorkspaceNamesForHotkeys: (@MainActor () -> [String])?
     var liveShellNamesForHotkeys: (@MainActor () -> [String])?
+    @ObservationIgnored var lastDynamicHotkeys: (inputs: DynamicHotkeyInputs, result: [HotkeyBinding])?
     private(set) var configNotice: SettingsConfigNotice?
+    var tomlImportNotice: TOMLImportNotice?
+    @ObservationIgnored var configScriptCallbackError: String?
+    var configScriptLoadError: String?
+    var configScriptShortcutConflicts: ConfigScriptShortcutConflicts?
 
     var hotkeysEnabled = SettingsStore.defaultExport.hotkeysEnabled {
         didSet { scheduleSave() }
-    }
-
-    func applyMonitorSetup(
-        routingSettings: [MonitorRoutingSettings],
-        monitors: [Monitor],
-        mouseWarpEnabled: Bool,
-        workspaceConfigurations: [WorkspaceConfiguration]
-    ) {
-        self.monitors.storeRoutingLayout(routingSettings, for: monitors)
-        self.monitors.routingMode = .custom
-        self.pointer.enabled = mouseWarpEnabled
-        if workspaces.configurations != workspaceConfigurations {
-            workspaces.configurations = workspaceConfigurations
-        }
     }
 
     let borders = BorderSettings()
@@ -68,6 +58,8 @@ final class SettingsStore {
     let overview = OverviewSettings()
     let windowSwitcher = WindowSwitcherSettings()
     let keyboardModes = KeyboardModeSettings()
+    let commandPalette = CommandPaletteSettings()
+    let appTheming = AppThemingSettings()
 
     var hotkeyBindings = SettingsStore.defaultExport.hotkeyBindings {
         didSet { scheduleSave() }
@@ -98,23 +90,19 @@ final class SettingsStore {
         didSet { scheduleSave() }
     }
 
-    private(set) var appRulesRevision: UInt64 = 0
-    private(set) var appRulesDiagnosticSnapshot = WindowClassificationRulesSnapshot(
-        revision: 0,
-        rules: SettingsStore.defaultExport.appRules
-    )
+    private static let defaultRuleSet = EffectiveAppRules(configured: SettingsStore.defaultExport.appRules)
+    @ObservationIgnored private(set) var ruleSet = SettingsStore.defaultRuleSet
 
     var appRules = SettingsStore.defaultExport.appRules {
         didSet {
-            if appRules != oldValue {
-                appRulesRevision &+= 1
-                appRulesDiagnosticSnapshot = WindowClassificationRulesSnapshot(
-                    revision: appRulesRevision,
-                    rules: appRules
-                )
-            }
+            if appRules != oldValue { ruleSet.setConfiguredRules(appRules) }
             scheduleSave()
         }
+    }
+
+    @discardableResult
+    func setScriptAppRules(_ rules: [AppRule]) -> Bool {
+        ruleSet.setScriptRules(rules, configured: appRules)
     }
 
     var preventSleepEnabled = SettingsStore.defaultExport.preventSleepEnabled {
@@ -126,11 +114,7 @@ final class SettingsStore {
     }
 
     var ipcEnabled = SettingsStore.defaultExport.ipcEnabled {
-        didSet {
-            guard oldValue != ipcEnabled else { return }
-            onIPCEnabledChanged?(ipcEnabled)
-            scheduleSave()
-        }
+        didSet { saveChange(\.ipcEnabled, from: oldValue) { onIPCEnabledChanged?($0) } }
     }
 
     let statusBar = StatusBarSettings()
@@ -154,6 +138,24 @@ final class SettingsStore {
                 return
             }
             scheduleSave()
+        }
+    }
+
+    var slideWorkspaceSwitches = SettingsStore.defaultExport.slideWorkspaceSwitches {
+        didSet { saveChange(\.slideWorkspaceSwitches, from: oldValue) { _ in onSlideWorkspaceSwitchesChanged?() } }
+    }
+
+    var slideWorkspaceSwitchesUntracked: Bool {
+        _slideWorkspaceSwitches
+    }
+
+    var pausePalettePasteDuringSecureInput = SettingsStore.defaultExport.pausePalettePasteDuringSecureInput {
+        didSet { scheduleSave() }
+    }
+
+    var showSecureInputExplanation = SettingsStore.defaultExport.showSecureInputExplanation {
+        didSet {
+            saveChange(\.showSecureInputExplanation, from: oldValue) { onShowSecureInputExplanationChanged?($0) }
         }
     }
 
@@ -202,10 +204,6 @@ final class SettingsStore {
         quakeTerminalCustomFrame = nil
     }
 
-    var appearanceMode = SettingsStore.defaultExport.appearanceMode {
-        didSet { scheduleSave() }
-    }
-
     var tabRailAppIcons = SettingsStore.defaultExport.tabRailAppIcons {
         didSet { scheduleSave() }
     }
@@ -240,31 +238,28 @@ final class SettingsStore {
         niri.onChange = { [weak self] in self?.scheduleSave() }
         dwindle.onChange = { [weak self] in self?.scheduleSave() }
         gestures.onChange = { [weak self] in
-            self?.notifyTrackpadAvailabilityIfChanged()
             self?.pointerSettingsDidChange()
+            self?.notifyTrackpadAvailabilityIfChanged()
         }
         workspaceBar.onChange = { [weak self] in self?.layoutConfigurationDidChange() }
         workspaceBar.onNotificationBadgesChange = { [weak self] in self?.scheduleSave() }
         island.onChange = { [weak self] in self?.scheduleSave() }
         shellPermissions.onChange = { [weak self] in self?.scheduleSave() }
-        workspaces.onChange = { [weak self] in self?.workspacesDidChange() }
+        appTheming.onChange = { [weak self] in self?.scheduleSave() }
+        workspaces.onChange = { [weak self] in self?.workspacesDidChange(configuredNamesChanged: $0) }
         borders.onChange = { [weak self] in self?.layoutConfigurationDidChange() }
         overview.onChange = { [weak self] in
-            self?.notifyTrackpadAvailabilityIfChanged()
             self?.scheduleSave()
+            self?.notifyTrackpadAvailabilityIfChanged()
         }
-        statusBar.onChange = { [weak self] in self?.scheduleSave() }
-        statusMenu.onChange = { [weak self] in self?.scheduleSave() }
-        windowSwitcher.onChange = { [weak self] in self?.scheduleSave() }
-        keyboardModes.onChange = { [weak self] in self?.scheduleSave() }
-        hiddenBar.onChange = { [weak self] in self?.scheduleSave() }
-        clipboard.onChange = { [weak self] in self?.scheduleSave() }
-        quakeTerminal.onChange = { [weak self] in self?.scheduleSave() }
+        scheduleSaveOnPlainTableChanges()
         lastEffectiveTrackpadAvailability = effectiveTrackpadGesturesEnabled
 
         let outcome = persistence.loadOutcome()
         transitionConfigNotice(to: outcome.notice)
         applyExport(outcome.export ?? SettingsExport.defaults())
+        persistence.recordAppliedExport(toExport())
+        connectFormulaEdits(to: persistence)
         persistence.setExternalChangeHandler { [weak self] outcome in
             self?.handleExternalReload(outcome)
         }
@@ -273,19 +268,44 @@ final class SettingsStore {
         }
     }
 
+    var fieldSources: SettingsFieldSources {
+        persistence.fieldSources
+    }
+
     var settingsFileURL: URL {
         persistence.fileURL
+    }
+
+    var formulaConfirmation: SettingsFormulaConfirmation {
+        persistence.confirmation
     }
 
     var settingsWritesBlocked: Bool {
         persistence.settingsWritesBlocked
     }
 
+    func permitsWorkspaceLayoutEdit(for id: UUID) -> Bool {
+        persistence.permitsWorkspaceLayoutEdit(for: id)
+    }
+
+    func recordFailedIPCStart() {
+        persistence.retainFailedIPCState()
+        ipcEnabled = false
+    }
+
     func ensureSettingsFileAvailable() throws {
-        guard !FileManager.default.fileExists(atPath: settingsFileURL.path) else { return }
-        if let notice = try persistence.saveImmediately(toExport()) {
-            transitionConfigNotice(to: notice)
+        if let outcome = try persistence.createSettingsFileIfMissing() {
+            handleExternalReload(outcome)
         }
+    }
+
+    func commitSettingsDraft(_ draft: SettingsExport) throws {
+        guard draft != toExport() else { return }
+        try persistence.saveImmediately(draft, staged: true)
+        transitionConfigNotice(to: nil)
+        applyExport(draft)
+        persistence.recordAppliedExport(toExport())
+        onConfirmedSettingsEdit?()
     }
 
     func flushNow() {
@@ -312,6 +332,7 @@ final class SettingsStore {
         transitionConfigNotice(to: outcome.notice)
         guard let export = outcome.export else { return }
         applyExport(export)
+        persistence.recordAppliedExport(toExport())
         onExternalSettingsReloaded?()
     }
 
@@ -319,6 +340,17 @@ final class SettingsStore {
         guard notice != configNotice else { return }
         configNotice = notice
         onConfigNoticeChanged?()
+    }
+
+    func editList(at path: [String], keeping indices: [Int?], _ change: () -> Void) {
+        persistence.editList(at: path, keeping: indices, change)
+    }
+
+    private func saveChange(_ setting: KeyPath<SettingsStore, Bool>, from oldValue: Bool, _ onChange: (Bool) -> Void) {
+        let enabled = self[keyPath: setting]
+        guard oldValue != enabled else { return }
+        scheduleSave()
+        if self[keyPath: setting] == enabled, !restoringFormulaDraft { onChange(enabled) }
     }
 
     func scheduleSave() {
@@ -358,6 +390,18 @@ extension SettingsStore {
         runtimeState.launcherLaunchesSnapshot
     }
 
+    func recordUnifiedSearchPick(query: String, key: UnifiedSearchPickKey) {
+        runtimeState.recordUnifiedSearchPick(query: query, key: key)
+    }
+
+    func unifiedSearchLearnedPicks(for query: String) -> [UnifiedSearchPickKey] {
+        runtimeState.unifiedSearchLearnedPicks(for: query)
+    }
+
+    func clearUnifiedSearchPickHistory() {
+        runtimeState.clearUnifiedSearchPickHistory()
+    }
+
     var launcherHiddenSuggestions: Set<String> {
         get { runtimeState.launcherHiddenSuggestions }
         set { runtimeState.launcherHiddenSuggestions = newValue }
@@ -369,16 +413,6 @@ extension SettingsStore {
 
     func savePersistedWindowRestoreCatalog(_ catalog: PersistedWindowRestoreCatalog) {
         runtimeState.windowRestoreCatalog = catalog.entries.isEmpty ? nil : catalog
-    }
-
-    var issueDraft: IssueDraft? {
-        get { runtimeState.issueDraft }
-        set { runtimeState.issueDraft = newValue }
-    }
-
-    var hasSeenIssueWalkthrough: Bool {
-        get { runtimeState.hasSeenIssueWalkthrough }
-        set { runtimeState.hasSeenIssueWalkthrough = newValue }
     }
 
     var appVolumes: [String: AppVolumeSetting] {
@@ -393,23 +427,23 @@ extension SettingsStore {
         scheduleSave()
     }
 
-    func applyExport(_ export: SettingsExport) {
+    func applyExport(_ export: SettingsExport, restoringDraft: Bool = false) {
         let trackpadGesturesWereAvailable = effectiveTrackpadGesturesEnabled
         isApplyingExport = true
+        restoringFormulaDraft = restoringDraft
         defer {
+            restoringFormulaDraft = false
             isApplyingExport = false
             let trackpadGesturesAreAvailable = effectiveTrackpadGesturesEnabled
             lastEffectiveTrackpadAvailability = trackpadGesturesAreAvailable
-            if trackpadGesturesWereAvailable != trackpadGesturesAreAvailable {
+            if !restoringDraft, trackpadGesturesWereAvailable != trackpadGesturesAreAvailable {
                 onTrackpadGestureAvailabilityChanged?(trackpadGesturesAreAvailable)
             }
         }
 
         hotkeysEnabled = export.hotkeysEnabled
         focus.apply(export.focus)
-        pointer.margin = export.mouseWarp.margin
-        pointer.enabled = export.mouseWarp.enabled
-        pointer.constrainToArrangement = export.mouseWarp.constrainToArrangement
+        pointer.apply(export.mouseWarp)
         monitors.routingMode = export.routing.mode
         monitors.arrangements = export.routing.arrangements
         monitors.ranking = MonitorRanking.normalized(export.monitorRanking)
@@ -420,6 +454,8 @@ extension SettingsStore {
         workspaces.configurations = WorkspaceSettings.normalizedConfigurations(export.workspaceConfigurations)
         workspaces.defaultLayoutType = export.defaultLayoutType
         workspaces.autoBackAndForth = export.workspaceAutoBackAndForth
+        workspaces.switchWrapAround = export.workspaceSwitchWrapAround
+        workspaces.restoreReopenedAppWindows = export.restoreReopenedAppWindows
 
         borders.apply(export.borders)
 
@@ -448,30 +484,9 @@ extension SettingsStore {
         applyServiceSettings(export)
     }
 
-    private func applyServiceSettings(_ export: SettingsExport) {
-        preventSleepEnabled = export.preventSleepEnabled
-        updateChecksEnabled = export.updateChecksEnabled
-        ipcEnabled = export.ipcEnabled
-        gestures.apply(export.gestures)
-        statusBar.apply(export.statusBar)
-        statusMenu.apply(export.statusMenu)
-        hiddenBar.apply(export.hiddenBar)
-        animationsEnabled = export.animationsEnabled
-        animationSpeed = export.animationSpeed
-        language = export.language
-        clipboard.apply(export.clipboard)
-        launcher = export.launcher
-
-        quakeTerminal.apply(export.quakeTerminal, baseline: SettingsStore.defaultExport.quakeTerminal)
-
-        appearanceMode = export.appearanceMode
-        tabRailAppIcons = export.tabRailAppIcons
-        shellPermissions.apply(export.shellPermissions)
-    }
-
     private func pointerSettingsDidChange() {
-        onPointerSettingsChanged?()
         scheduleSave()
+        if !restoringFormulaDraft { onPointerSettingsChanged?() }
     }
 
     private func notifyTrackpadAvailabilityIfChanged() {

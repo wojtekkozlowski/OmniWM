@@ -2,6 +2,7 @@
 // Copyright (C) 2026 OmniNull — https://github.com/OmniNull/OmniWM
 
 import Foundation
+import OmniWMAutomation
 @testable import OmniWMCtl
 import OmniWMIPC
 import XCTest
@@ -9,8 +10,8 @@ import XCTest
 final class WorkspaceSlotIPCCommandTests: XCTestCase {
     func testSlotRequestsRoundTripThroughJSONAndManifest() throws {
         let cases: [(request: IPCCommandRequest, name: IPCCommandName, words: [String], slot: Int)] = [
-            (.workspace(.switchSlot(slotNumber: 2)), .workspace(.switchSlot), ["switch-workspace", "slot"], 2),
-            (.workspace(.moveToSlot(slotNumber: 3)), .workspace(.moveToSlot), ["move-to-workspace", "slot"], 3)
+            (.init(.workspace(.switchSlot(slotNumber: 2))), .workspace(.switchSlot), ["switch-workspace", "slot"], 2),
+            (.init(.workspace(.moveToSlot(slotNumber: 3))), .workspace(.moveToSlot), ["move-to-workspace", "slot"], 3)
         ]
 
         for entry in cases {
@@ -34,14 +35,14 @@ final class WorkspaceSlotIPCCommandTests: XCTestCase {
     func testParserBuildsSlotRequestsAndKeepsNumericForms() throws {
         XCTAssertEqual(
             try commandPayload(["switch-workspace", "slot", "2"]),
-            .workspace(.switchSlot(slotNumber: 2))
+            .init(.workspace(.switchSlot(slotNumber: 2)))
         )
         XCTAssertEqual(
             try commandPayload(["move-to-workspace", "slot", "3"]),
-            .workspace(.moveToSlot(slotNumber: 3))
+            .init(.workspace(.moveToSlot(slotNumber: 3)))
         )
-        XCTAssertEqual(try commandPayload(["switch-workspace", "2"]), .workspace(.switchTo(workspaceNumber: 2)))
-        XCTAssertEqual(try commandPayload(["move-to-workspace", "3"]), .workspace(.moveTo(workspaceNumber: 3)))
+        XCTAssertEqual(try commandPayload(["switch-workspace", "2"]), .init(.workspace(.switchTo(workspaceNumber: 2))))
+        XCTAssertEqual(try commandPayload(["move-to-workspace", "3"]), .init(.workspace(.moveTo(workspaceNumber: 3))))
 
         for malformed in [
             ["switch-workspace", "slot"],
@@ -60,8 +61,9 @@ final class WorkspaceSlotIPCCommandTests: XCTestCase {
             .contains("slot") == true)
         XCTAssertTrue(CLICompletionCatalog.commandSlotThreeSuggestionsByFirst["move-to-workspace"]?
             .contains("slot") == true)
-        for shell in CLIShell.allCases {
-            XCTAssertTrue(CLICompletionGenerator.script(for: shell).contains("slot"), shell.rawValue)
+        for command in ["switch-workspace", "move-to-workspace"] {
+            XCTAssertTrue(CLICompletionSelector.suggestions(words: ["omniwmctl", "command", command, ""])
+                .contains("slot"))
         }
     }
 

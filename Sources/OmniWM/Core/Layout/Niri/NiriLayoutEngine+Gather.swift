@@ -138,12 +138,16 @@ extension NiriLayoutEngine {
         }
         let destinationState = ensureState(for: destinationId)
         let reusedColumn = plan.placement.reusedColumnId.map { liveGatherColumn($0, in: destinationId) }
+        let keptSizing = policies.keepsSizeOnUnstack
+            ? nodes.first.flatMap { containerSizingState(for: $0.0.token, in: $0.1) }
+            : nil
 
         detachGatheredNodes(nodes, keeping: reusedColumn, into: destinationState, destinationId: destinationId)
         let gatheredColumn = reusedColumn ?? insertGatheredColumn(
             for: plan.placement,
             into: destinationState,
-            destinationId: destinationId
+            destinationId: destinationId,
+            sizing: keptSizing
         )
         for (index, (node, _)) in nodes.enumerated() {
             gatheredColumn.insertChild(node, at: index)
@@ -248,7 +252,7 @@ extension NiriLayoutEngine {
                 selection
             } else {
                 selection.flatMap {
-                    Self.gatherSurvivorSelection(replacing: $0, in: originalColumns, removing: targetIds)
+                    Self.gatherSurvivorSelection(replacing: $0, in: originalColumns, removing: targetIds.contains)
                 }
             }
             return NiriGatherPlan.WorkspacePatch(
@@ -304,12 +308,13 @@ extension NiriLayoutEngine {
     private func insertGatheredColumn(
         for placement: NiriGatherPlan.Placement,
         into destinationState: NiriWorkspaceState,
-        destinationId: WorkspaceDescriptor.ID
+        destinationId: WorkspaceDescriptor.ID,
+        sizing: NiriContainerSizingState?
     ) -> NiriContainer {
         let root = destinationState.root
         removeEmptyColumnsIfWorkspaceEmpty(in: root)
         let column = NiriContainer()
-        initializeNewContainerSizing(column, in: destinationId)
+        initializeNewContainerSizing(column, in: destinationId, initialState: sizing)
         if case let .newColumn(after: precedingColumnId?) = placement {
             root.insertAfter(column, reference: liveGatherColumn(precedingColumnId, in: destinationId))
         } else if let leadingColumn = root.columns.first {
@@ -336,10 +341,10 @@ extension NiriLayoutEngine {
         return !column.isEmpty && survivors.isEmpty ? nil : survivors
     }
 
-    private static func gatherSurvivorSelection(
+    static func gatherSurvivorSelection(
         replacing selected: NodeId,
-        in columns: [[NodeId]],
-        removing removed: Set<NodeId>
+        in columns: some RandomAccessCollection<[NodeId]>,
+        removing isRemoved: (NodeId) -> Bool
     ) -> NodeId? {
         guard let columnIndex = columns.firstIndex(where: { $0.contains(selected) }),
               let tileIndex = columns[columnIndex].firstIndex(of: selected)
@@ -347,16 +352,18 @@ extension NiriLayoutEngine {
             return nil
         }
         let column = columns[columnIndex]
-        if let next = column[(tileIndex + 1)...].first(where: { !removed.contains($0) }) {
+        if let next = column[(tileIndex + 1)...].first(where: { !isRemoved($0) }) {
             return next
         }
-        if let previous = column[..<tileIndex].last(where: { !removed.contains($0) }) {
+        if let previous = column[..<tileIndex].last(where: { !isRemoved($0) }) {
             return previous
         }
-        let firstSurvivor: ([NodeId]) -> NodeId? = { $0.first { !removed.contains($0) } }
-        if let previousColumn = columns[..<columnIndex].reversed().lazy.compactMap(firstSurvivor).first {
-            return previousColumn
+        for neighbor in columns[..<columnIndex].reversed() {
+            if let survivor = neighbor.first(where: { !isRemoved($0) }) { return survivor }
         }
-        return columns[(columnIndex + 1)...].lazy.compactMap(firstSurvivor).first
+        for neighbor in columns[columns.index(after: columnIndex)...] {
+            if let survivor = neighbor.first(where: { !isRemoved($0) }) { return survivor }
+        }
+        return nil
     }
 }

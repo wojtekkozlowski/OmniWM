@@ -16,8 +16,19 @@ final class GestureSettings {
 
     nonisolated static let windowGestureSensitivityRange = 0.1 ... 5.0
     nonisolated static let mouseWheelSensitivityRange = 0.1 ... 10.0
+    nonisolated static let workspaceSwipeSensitivityRange = 0.5 ... 5.0
 
     private nonisolated static let scrollSensitivityRange = 0.1 ... 100.0
+
+    private nonisolated static func normalizedWindowSensitivity(_ value: Double, defaultValue: Double) -> Double {
+        guard value.isFinite else { return defaultValue }
+        return min(max(value, windowGestureSensitivityRange.lowerBound), windowGestureSensitivityRange.upperBound)
+    }
+
+    private nonisolated static func normalizedWorkspaceSwipeSensitivity(_ value: Double) -> Double {
+        guard value.isFinite else { return SettingsExport.Gestures.defaultWorkspaceSwipeSensitivity }
+        return value.clamped(to: workspaceSwipeSensitivityRange)
+    }
 
     private nonisolated static func normalizedScrollSensitivity(_ value: Double) -> Double {
         guard value.isFinite else { return defaults.scrollSensitivity }
@@ -62,14 +73,6 @@ final class GestureSettings {
         }
     }
 
-    var mouseMoveModifierKey = GestureSettings.defaults.mouseMoveModifierKey {
-        didSet { notifyChange() }
-    }
-
-    var mouseResizeModifierKey = GestureSettings.defaults.mouseResizeModifierKey {
-        didSet { notifyChange() }
-    }
-
     var fingerCount = GestureSettings.defaults.fingerCount {
         didSet { notifyChange() }
     }
@@ -100,6 +103,21 @@ final class GestureSettings {
 
     var workspaceSwipeEdgeBehavior = GestureSettings.defaults.workspaceSwipeEdgeBehavior ?? .cycle {
         didSet { notifyChange() }
+    }
+
+    var workspaceSwipeSensitivity = SettingsExport.Gestures.defaultWorkspaceSwipeSensitivity {
+        didSet {
+            let normalized = GestureSettings.normalizedWorkspaceSwipeSensitivity(workspaceSwipeSensitivity)
+            guard normalized == workspaceSwipeSensitivity else {
+                workspaceSwipeSensitivity = normalized
+                return
+            }
+            notifyChange()
+        }
+    }
+
+    var workspaceSwipeSensitivityUntracked: Double {
+        _workspaceSwipeSensitivity
     }
 
     var overviewGestureEnabled = GestureSettings.defaults.overviewGestureEnabled ?? false {
@@ -135,40 +153,34 @@ final class GestureSettings {
         didSet { notifyChange() }
     }
 
-    var windowGestureSensitivity = GestureSettings.defaults.windowGestureSensitivity ?? 1.0 {
+    var windowMoveSensitivity = SettingsExport.Gestures.defaultMoveSensitivity {
         didSet {
-            let range = GestureSettings.windowGestureSensitivityRange
-            let normalized = windowGestureSensitivity.isFinite
-                ? min(max(windowGestureSensitivity, range.lowerBound), range.upperBound)
-                : GestureSettings.defaults.windowGestureSensitivity ?? 1.0
-            guard normalized == windowGestureSensitivity else {
-                windowGestureSensitivity = normalized
+            let normalized = GestureSettings.normalizedWindowSensitivity(
+                windowMoveSensitivity, defaultValue: SettingsExport.Gestures.defaultMoveSensitivity
+            )
+            guard normalized == windowMoveSensitivity else {
+                windowMoveSensitivity = normalized
                 return
             }
             notifyChange()
         }
     }
 
-    var resizePreviewStyle = GestureSettings.defaults.resizePreviewStyle ?? .live {
-        didSet { notifyChange() }
+    var windowResizeSensitivity = SettingsExport.Gestures.defaultResizeSensitivity {
+        didSet {
+            let normalized = GestureSettings.normalizedWindowSensitivity(
+                windowResizeSensitivity, defaultValue: SettingsExport.Gestures.defaultResizeSensitivity
+            )
+            guard normalized == windowResizeSensitivity else {
+                windowResizeSensitivity = normalized
+                return
+            }
+            notifyChange()
+        }
     }
 
     var dwindleGroupDragAcrossDisplays = GestureSettings.defaults.dwindleGroupDragAcrossDisplays ?? .group {
         didSet { notifyChange() }
-    }
-
-    var adoptNativeResize = GestureSettings.defaults.adoptNativeResize ?? false {
-        didSet {
-            guard oldValue != adoptNativeResize else { return }
-            notifyChange()
-        }
-    }
-
-    var adoptNativeMoveAcrossDisplays = GestureSettings.defaults.adoptNativeMoveAcrossDisplays ?? false {
-        didSet {
-            guard oldValue != adoptNativeMoveAcrossDisplays else { return }
-            notifyChange()
-        }
     }
 
     var workspaceSwipeAxisLockedToVertical: Bool {
@@ -184,8 +196,6 @@ final class GestureSettings {
             scrollEnabled: scrollEnabled,
             scrollSensitivity: scrollSensitivity,
             scrollModifierKey: scrollModifierKey,
-            mouseMoveModifierKey: mouseMoveModifierKey,
-            mouseResizeModifierKey: mouseResizeModifierKey,
             fingerCount: fingerCount,
             invertDirection: invertDirection,
             trackpadScrollStyle: trackpadScrollStyle,
@@ -193,17 +203,16 @@ final class GestureSettings {
             workspaceSwipeFingerCount: workspaceSwipeFingerCount,
             workspaceSwipeAxis: workspaceSwipeAxis,
             workspaceSwipeEdgeBehavior: workspaceSwipeEdgeBehavior,
+            workspaceSwipeSensitivity: workspaceSwipeSensitivity,
             overviewGestureEnabled: overviewGestureEnabled,
             overviewGestureFingerCount: overviewGestureFingerCount,
             windowMoveEnabled: windowMoveEnabled,
             windowMoveFingerCount: windowMoveFingerCount,
             windowResizeEnabled: windowResizeEnabled,
             windowResizeFingerCount: windowResizeFingerCount,
-            windowGestureSensitivity: windowGestureSensitivity,
-            resizePreviewStyle: resizePreviewStyle,
+            windowMoveSensitivity: windowMoveSensitivity,
+            windowGestureSensitivity: windowResizeSensitivity,
             dwindleGroupDragAcrossDisplays: dwindleGroupDragAcrossDisplays,
-            adoptNativeResize: adoptNativeResize,
-            adoptNativeMoveAcrossDisplays: adoptNativeMoveAcrossDisplays,
             mouseWheelSensitivity: mouseWheelSensitivity
         )
     }
@@ -220,8 +229,6 @@ final class GestureSettings {
         scrollSensitivity = gestures.scrollSensitivity
         mouseWheelSensitivity = gestures.mouseWheelSensitivity ?? 1.0
         scrollModifierKey = gestures.scrollModifierKey
-        mouseMoveModifierKey = gestures.mouseMoveModifierKey
-        mouseResizeModifierKey = gestures.mouseResizeModifierKey
         fingerCount = gestures.fingerCount
         invertDirection = gestures.invertDirection
         trackpadScrollStyle = gestures.trackpadScrollStyle
@@ -229,17 +236,17 @@ final class GestureSettings {
         workspaceSwipeFingerCount = gestures.workspaceSwipeFingerCount
         workspaceSwipeAxis = gestures.workspaceSwipeAxis
         workspaceSwipeEdgeBehavior = gestures.workspaceSwipeEdgeBehavior ?? .cycle
+        workspaceSwipeSensitivity = gestures.workspaceSwipeSensitivity ?? SettingsExport.Gestures
+            .defaultWorkspaceSwipeSensitivity
         overviewGestureEnabled = gestures.overviewGestureEnabled ?? false
         overviewGestureFingerCount = gestures.overviewGestureFingerCount ?? .four
         windowMoveEnabled = gestures.windowMoveEnabled ?? false
         windowMoveFingerCount = gestures.windowMoveFingerCount ?? .four
         windowResizeEnabled = gestures.windowResizeEnabled ?? false
         windowResizeFingerCount = gestures.windowResizeFingerCount ?? .three
-        windowGestureSensitivity = gestures.windowGestureSensitivity ?? 1.0
-        resizePreviewStyle = gestures.resizePreviewStyle ?? .live
+        windowMoveSensitivity = gestures.windowMoveSensitivity ?? SettingsExport.Gestures.defaultMoveSensitivity
+        windowResizeSensitivity = gestures.windowGestureSensitivity ?? SettingsExport.Gestures.defaultResizeSensitivity
         dwindleGroupDragAcrossDisplays = gestures.dwindleGroupDragAcrossDisplays ?? .group
-        adoptNativeResize = gestures.adoptNativeResize ?? false
-        adoptNativeMoveAcrossDisplays = gestures.adoptNativeMoveAcrossDisplays ?? false
         isApplying = false
         if export() != previous {
             notifyChange()

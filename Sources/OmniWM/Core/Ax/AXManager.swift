@@ -13,7 +13,7 @@ final class AXManager {
 
     private var appTerminationObserver: NSObjectProtocol?
     private var appLaunchObserver: NSObjectProtocol?
-    var onAppLaunched: ((NSRunningApplication) -> Void)?
+    var onAppLaunched: ((NSRunningApplication, IntakeEvent) -> Void)?
     var isWindowParked: ((Int) -> Bool)?
     var onTerminalFrameRefusal: ((AXFrameTerminalRefusal) -> Void)?
     var onFrameApplyTerminated: ((AXFrameApplyResult) -> Void)?
@@ -50,7 +50,6 @@ final class AXManager {
     private var pendingFrameRetryRequestsByWindowId: [Int: AXFrameRetryRequest] = [:]
     private var nextFrameRetryGeneration: UInt64 = 1
     private var nativeTitleBarDrag: (token: WindowToken, excludedFrameWrite: Bool)?
-    /// Window IDs belonging to inactive workspaces — checked LIVE in applyFramesParallel.
     private(set) var inactiveWorkspaceWindowIds: Set<Int> = []
     private(set) var macOSHiddenAppPIDs: Set<pid_t> = []
 
@@ -64,6 +63,10 @@ final class AXManager {
 
     var pendingParkWindowIdsAwaitingSkyLightMove: Set<Int> {
         parkLedger.pendingParkWindowIds.filter { skyLightLivePositionByWindowId[$0] == nil }
+    }
+
+    func pendingParks(includingMoved: Bool) -> Set<Int> {
+        includingMoved ? pendingParkWindowIds : pendingParkWindowIdsAwaitingSkyLightMove
     }
 
     func prepareParkFrameApplications(_ frames: [AXFrameApplicationTarget]) -> [AXFrameApplicationRequest] {
@@ -88,12 +91,8 @@ final class AXManager {
     }
 
     func installWorkspaceObservers() {
-        if appTerminationObserver == nil {
-            setupTerminationObserver()
-        }
-        if appLaunchObserver == nil {
-            setupLaunchObserver()
-        }
+        if appTerminationObserver == nil { setupTerminationObserver() }
+        if appLaunchObserver == nil { setupLaunchObserver() }
     }
 
     private func setupTerminationObserver() {
@@ -114,11 +113,13 @@ final class AXManager {
                     )
                 )
             }
-            EventIntake.post(
-                .application(.terminated(
+            EventIntake.postApplication(
+                .terminated(
                     pid: pid,
                     frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier
-                ))
+                ),
+                bundleId: app.bundleIdentifier,
+                name: app.localizedName
             )
             Task { @MainActor in
                 AppAXContextRegistry.clearNativeSuppressedWindows(for: pid)
@@ -148,8 +149,11 @@ final class AXManager {
                     )
                 )
             }
+            let intake = EventIntake.observeApplication(
+                .launched(pid: app.processIdentifier), bundleId: app.bundleIdentifier, name: app.localizedName
+            )
             Task { @MainActor in
-                self?.onAppLaunched?(app)
+                self?.onAppLaunched?(app, intake)
             }
         }
     }
@@ -351,6 +355,10 @@ final class AXManager {
 extension AXManager {
     func isAwaitingFrameWrite(_ windowId: Int) -> Bool {
         frameLedger.hasPendingFrameWrite(for: windowId) || pendingFrameRetryRequestsByWindowId[windowId] != nil
+    }
+
+    func awaitedFrameWrite(for windowId: Int) -> CGRect? {
+        frameLedger.pendingFrameWrite(for: windowId) ?? pendingFrameRetryRequestsByWindowId[windowId]?.frame
     }
 
     func hasPendingFrameSizeChange(for windowId: Int, comparedTo size: CGSize) -> Bool {

@@ -135,6 +135,10 @@ extension WMController {
         return layoutFrames(for: monitor, scale: scale).workingFrame
     }
 
+    func computeMonitorWorkingFrame(for monitor: borrowing Monitor) -> CGRect {
+        buildLayoutFrames(for: monitor, scale: monitor.backingScale).workingFrame
+    }
+
     func niriWorkingFrame(for monitor: Monitor) -> CGRect {
         let scale = backingScaleFactor(for: monitor)
         let frames = layoutFrames(for: monitor, scale: scale)
@@ -171,7 +175,7 @@ extension WMController {
         monitor: Monitor,
         gap: CGFloat
     ) -> CGRect {
-        guard settings.gaps.resolved(for: monitor).fullscreenUsesOuterGaps else { return fullscreenLayoutFrame }
+        guard settings.gaps.resolvedFullscreenUsesOuterGaps(for: monitor) else { return fullscreenLayoutFrame }
         return niriWorkingFrame(workingFrame, roomGapLimits: roomGapLimits, gap: gap).insetBy(dx: gap, dy: gap)
     }
 

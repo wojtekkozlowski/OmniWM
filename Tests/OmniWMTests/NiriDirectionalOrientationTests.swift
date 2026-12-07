@@ -447,7 +447,7 @@ final class NiriDirectionalOrientationTests: XCTestCase {
         )
     }
 
-    func testMoveLeftTOMLBindingRoundTripsAndExecutes() throws {
+    func testMoveLeftLuauBindingRoundTripsAndExecutes() throws {
         let customTrigger = try XCTUnwrap(
             HotkeyTrigger.fromHumanReadable("Control+Option+M")
         )
@@ -461,8 +461,8 @@ final class NiriDirectionalOrientationTests: XCTestCase {
                 )
                 : binding
         }
-        let data = try SettingsTOMLCodec.encode(export)
-        let decoded = try SettingsTOMLCodec.decode(data)
+        let data = try SettingsLuauDocument.initialSource(export)
+        let decoded = try SettingsLuauFixture.decode(data)
         let binding = try XCTUnwrap(
             decoded.hotkeyBindings.first { $0.id == "move.left" }
         )
@@ -502,6 +502,27 @@ extension NiriDirectionalOrientationTests {
         execute(.move(.right), on: fixture.controller)
         rendered = frames(for: fixture)
         try assertOrder(fixture.secondToken, fixture.firstToken, in: rendered, by: \.midX)
+    }
+
+    func testAMoveAcrossTheMonitorEdgeIsUndoneFromTheOtherMonitorsWorkspace() throws {
+        let fixture = try makeMixedMonitorFixture()
+        XCTAssertEqual(CommandHandler.layoutChangeCoverage(of: .move(.right)), .ownWorkspace)
+        execute(.move(.right), on: fixture.controller)
+        XCTAssertEqual(
+            fixture.controller.workspaceManager.workspace(for: fixture.token),
+            fixture.targetWorkspaceId
+        )
+
+        XCTAssertTrue(
+            fixture.controller.niriLayoutHandler.stepLayoutHistory(.undo, in: fixture.targetWorkspaceId)
+        )
+
+        XCTAssertEqual(
+            fixture.controller.workspaceManager.workspace(for: fixture.token),
+            fixture.sourceWorkspaceId
+        )
+        XCTAssertNotNil(fixture.engine.findNode(for: fixture.token, in: fixture.sourceWorkspaceId))
+        XCTAssertNil(fixture.engine.findNode(for: fixture.token, in: fixture.targetWorkspaceId))
     }
 
     func testVerticalRightEdgeMoveCrossesToRightHorizontalMonitor() throws {

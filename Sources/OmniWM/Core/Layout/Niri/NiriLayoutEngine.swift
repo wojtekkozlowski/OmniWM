@@ -44,18 +44,35 @@ final class NiriLayoutEngine {
 
     var edgeOverscroll: NiriEdgeOverscroll = .disabled
 
+    var shrinkToFit = false
+
     var edgePicturesAvailable = true
 
     var renderStyle: NiriRenderStyle = .default
 
     var interactiveResize: InteractiveResize?
     var interactiveMove: InteractiveMove?
+    var openingWindows: Set<WindowToken> = []
+    var fullSpanViewportRestoreCount = 0
+    var initialPlacements: [WindowToken: NiriInitialPlacement] = [:]
+    var liveColumnMove: LiveColumnMove?
+    var liveStackDrop: LiveColumnMove.StackDrop?
+
+    var stripGlides: [WindowToken: StripGlide] = [:]
 
     var resizeConfiguration = ResizeConfiguration.default
     var moveConfiguration = MoveConfiguration.default
+    var liveHoverDelay = MoveConfiguration.liveHoverDelay
+    var liveCentreStackDelay = MoveConfiguration.liveCentreStackDelay
 
     var windowMovementAnimationConfig: SpringConfig = .niriWindowMovement
     var animationClock: AnimationClock?
+    var onFullscreenChange: ((WindowToken, Bool) -> Void)? {
+        didSet {
+            for state in states.values { state.onFullscreenChange = onFullscreenChange }
+        }
+    }
+
     var isMutationSanctioned = true
 
     func assertSanctionedMutation(_ operation: StaticString = #function) {
@@ -72,6 +89,14 @@ final class NiriLayoutEngine {
         if interactiveResize?.workspaceId == workspaceId {
             clearInteractiveResize()
         }
+        if let live = liveColumnMove, live.workspaceId == workspaceId {
+            restoreWidenedLiveColumn(live.carry?.widenedColumn)
+            releaseLiveLandingState(of: live)
+            endLiveColumnMove()
+        }
+        if liveStackDrop?.workspaceId == workspaceId {
+            endLiveStackDrop()
+        }
     }
 
     func cancelInteractions(for windowIds: Set<NodeId>, in workspaceId: WorkspaceDescriptor.ID) {
@@ -87,6 +112,20 @@ final class NiriLayoutEngine {
         {
             clearInteractiveResize()
         }
+        if let live = liveColumnMove,
+           live.workspaceId == workspaceId,
+           windowIds.contains(live.windowId)
+        {
+            restoreWidenedLiveColumn(live.carry?.widenedColumn)
+            releaseLiveLandingState(of: live)
+            endLiveColumnMove()
+        }
+        if let drop = liveStackDrop,
+           drop.workspaceId == workspaceId,
+           windowIds.contains(drop.windowId)
+        {
+            endLiveStackDrop()
+        }
     }
 
     var presetContainerPrimarySpans: [PresetSize] = NiriLayoutEngine.defaultPresetContainerPrimarySpans
@@ -96,6 +135,15 @@ final class NiriLayoutEngine {
                 axisSolveConfigurationRevision &+= 1
             }
         }
+    }
+
+    var policies = NiriStripPolicies()
+
+    var hasSetEdgePeekCaps = false
+    var edgePeeksPossible = false
+
+    var edgePeekShare: CGFloat? {
+        didSet { refreshEdgePeeksPossible() }
     }
 
     var defaultContainerPrimarySpan: CGFloat? = 0.5
@@ -110,6 +158,7 @@ final class NiriLayoutEngine {
             return existing
         }
         let state = NiriWorkspaceState(workspaceId: workspaceId)
+        state.onFullscreenChange = onFullscreenChange
         states[workspaceId] = state
         return state
     }
@@ -261,9 +310,17 @@ final class NiriLayoutEngine {
         singleWindowFit: SingleWindowFit? = nil,
         edgeOverscroll: NiriEdgeOverscroll? = nil,
         presetContainerPrimarySpans: [PresetSize]? = nil,
-        defaultContainerPrimarySpan: CGFloat?? = nil
+        defaultContainerPrimarySpan: CGFloat?? = nil,
+        shrinkToFit: Bool? = nil,
+        edgePeekShare: CGFloat?? = nil
     ) {
         assertSanctionedMutation()
+        if let shrinkToFit {
+            self.shrinkToFit = shrinkToFit
+        }
+        if let edgePeekShare {
+            self.edgePeekShare = edgePeekShare
+        }
         if let max = visibleContainerCount {
             self.visibleContainerCount = max.clamped(to: 1 ... 5)
         }
@@ -315,6 +372,23 @@ extension NiriLayoutEngine {
         for monitorId: Monitor.ID?
     ) -> (proportion: CGFloat, presetWidthIdx: Int?) {
         let settings = monitorId.map(effectiveSettings(for:)) ?? globalResolvedSettings()
+        if settings.defaultContainerPrimarySpan == nil, !settings.fitsVisibleContainerCount,
+           case let .proportion(span)? = presetContainerPrimarySpans.first?.kind
+        {
+            return (span, 0)
+        }
+        return configuredContainerResetPrimarySpan(settings)
+    }
+
+    func configuredContainerResetPrimarySpan(
+        in workspaceId: WorkspaceDescriptor.ID
+    ) -> (proportion: CGFloat, presetWidthIdx: Int?) {
+        configuredContainerResetPrimarySpan(effectiveSettings(in: workspaceId))
+    }
+
+    private func configuredContainerResetPrimarySpan(
+        _ settings: ResolvedNiriSettings
+    ) -> (proportion: CGFloat, presetWidthIdx: Int?) {
         if let defaultSpan = settings.defaultContainerPrimarySpan {
             let span = CGFloat(defaultSpan)
             return (span, matchingPresetIndex(for: span))
@@ -359,7 +433,7 @@ extension NiriLayoutEngine {
         return containerSizingState(for: column)
     }
 
-    private func applyContainerSizingState(_ state: NiriContainerSizingState, to column: NiriContainer) {
+    func applyContainerSizingState(_ state: NiriContainerSizingState, to column: NiriContainer) {
         column.width = state.width
         column.presetWidthIdx = state.presetWidthIndex
         column.isFullWidth = state.isFullWidth

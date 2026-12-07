@@ -11,32 +11,40 @@ enum MenuSubmenuLoadResult {
 
 @MainActor
 final class MenuAnywhereController: NSObject, NSMenuDelegate {
-    typealias SubmenuLoader = @MainActor (AXUIElement, AnyObject?, Selector?) -> MenuSubmenuLoadResult
+    typealias SubmenuLoader = @MainActor (AXUIElement, AnyObject?, Selector?, Bool) -> MenuSubmenuLoadResult
     typealias MenuLoader = @MainActor (pid_t, MenuContent, AnyObject?, Selector?) -> MenuSubmenuLoadResult
     typealias MenuPresenter = @MainActor (NSMenu, CGPoint) -> Void
+    typealias NativeSubmenuOpener = @MainActor (NSRunningApplication, AXUIElement) -> Task<Void, Never>?
 
-    static let shared = MenuAnywhereController()
+    static let shared = MenuAnywhereController(extractor: MenuExtractor())
 
     private let menuLoader: MenuLoader
     private let submenuLoader: SubmenuLoader
     private let menuPresenter: MenuPresenter
     private let makeMenu: @MainActor () -> NSMenu
+    private let usesNativeSubmenus: @MainActor (NSRunningApplication) -> Bool
+    private let openNativeSubmenu: NativeSubmenuOpener
     private var currentApp: NSRunningApplication?
     private var activeMenu: NSMenu?
+    private var selectedNativeSubmenu: AXUIElement?
+    private var nativeSubmenuTask: Task<Void, Never>?
     var onMenuTrackingChanged: ((Bool) -> Void)?
 
     private static let kAXPressAction = "AXPress" as CFString
     private static let appActivationDelay: TimeInterval = 0.1
 
-    override private convenience init() {
-        let extractor = MenuExtractor()
+    convenience init(extractor: MenuExtractor) {
         self.init(
             menuLoader: Self.makeMenuLoader(using: extractor),
-            submenuLoader: { root, target, action in
+            submenuLoader: { root, target, action, isAppleMenu in
                 do {
-                    return .loaded(
-                        try extractor.buildSubmenu(from: root, target: target, action: action)
+                    let items = try extractor.buildSubmenu(
+                        from: root,
+                        target: target,
+                        action: action,
+                        isAppleMenu: isAppleMenu
                     )
+                    return .loaded(items)
                 } catch {
                     return .unavailable
                 }
@@ -54,13 +62,27 @@ final class MenuAnywhereController: NSObject, NSMenuDelegate {
             menu.popUp(positioning: nil, at: location, in: nil)
         },
         makeMenu: @escaping @MainActor () -> NSMenu = { NSMenu() },
+        usesNativeSubmenus: @escaping @MainActor (NSRunningApplication) -> Bool = MenuAnywhereController
+            .bundlesJetBrainsScreenMenu,
+        openNativeSubmenu: @escaping NativeSubmenuOpener = MenuAnywhereController.scheduleNativeSubmenu,
         submenuLoader: @escaping SubmenuLoader
     ) {
         self.menuLoader = menuLoader
         self.menuPresenter = menuPresenter
         self.makeMenu = makeMenu
+        self.usesNativeSubmenus = usesNativeSubmenus
+        self.openNativeSubmenu = openNativeSubmenu
         self.submenuLoader = submenuLoader
         super.init()
+    }
+
+    private static func bundlesJetBrainsScreenMenu(_ app: NSRunningApplication) -> Bool {
+        guard app.bundleIdentifier?.hasPrefix("com.jetbrains.") == true, let bundle = app.bundleURL else {
+            return false
+        }
+        return FileManager.default.fileExists(
+            atPath: bundle.appendingPathComponent("Contents/bin/libmacscreenmenu64.dylib").path
+        )
     }
 
     private static func makeMenuLoader(using extractor: MenuExtractor) -> MenuLoader {
@@ -96,6 +118,8 @@ final class MenuAnywhereController: NSObject, NSMenuDelegate {
     }
 
     func cancelTracking() {
+        selectedNativeSubmenu = nil
+        cancelNativeSubmenu()
         activeMenu?.cancelTracking()
     }
 
@@ -105,6 +129,7 @@ final class MenuAnywhereController: NSObject, NSMenuDelegate {
         location: (NSMenu) -> CGPoint
     ) {
         guard activeMenu == nil else { return }
+        cancelNativeSubmenu()
         let result = menuLoader(
             app.processIdentifier, content, self, #selector(menuAction(_:))
         )
@@ -114,12 +139,51 @@ final class MenuAnywhereController: NSObject, NSMenuDelegate {
         menu.delegate = self
         menu.autoenablesItems = false
         populate(menu, with: result, showsStatus: content != .all)
+        if content == .application, usesNativeSubmenus(app) {
+            routeNativeSubmenus(in: menu)
+        }
         currentApp = app
         activeMenu = menu
 
         onMenuTrackingChanged?(true)
-        defer { cleanupActiveMenu() }
         menuPresenter(menu, location(menu))
+        let selection = selectedNativeSubmenu
+        selectedNativeSubmenu = nil
+        cleanupActiveMenu()
+        if let selection { nativeSubmenuTask = openNativeSubmenu(app, selection) }
+    }
+
+    private func routeNativeSubmenus(in menu: NSMenu) {
+        for item in menu.items where item.submenu != nil {
+            item.submenu = nil
+            if item.isEnabled {
+                item.target = self
+                item.action = #selector(selectNativeSubmenu(_:))
+            }
+        }
+    }
+
+    @objc private func selectNativeSubmenu(_ sender: NSMenuItem) {
+        guard let activeMenu, sender.menu === activeMenu, sender.isEnabled else { return }
+        selectedNativeSubmenu = sender.representedObject.flatMap { AXUIElement.from($0 as CFTypeRef) }
+    }
+
+    private static func scheduleNativeSubmenu(
+        _ app: NSRunningApplication,
+        _ element: AXUIElement
+    ) -> Task<Void, Never>? {
+        guard !app.isTerminated else { return nil }
+        if !app.isActive { app.activate(options: []) }
+        return Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Self.appActivationDelay))
+            guard !Task.isCancelled, app.isActive, !app.isTerminated else { return }
+            performAXAction(element, kAXPressAction, noteKey: "nativeSubmenuPressFailed")
+        }
+    }
+
+    private func cancelNativeSubmenu() {
+        nativeSubmenuTask?.cancel()
+        nativeSubmenuTask = nil
     }
 
     private func cleanupActiveMenu() {
@@ -163,9 +227,10 @@ final class MenuAnywhereController: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         if menu === activeMenu { return }
         menu.autoenablesItems = false
-        guard menu.items.isEmpty, let axRoot = menu.axRootElement else { return }
+        guard menu.items.isEmpty, let root = menu.axRootElement else { return }
 
-        populate(menu, with: submenuLoader(axRoot, self, #selector(menuAction(_:))))
+        let isAppleMenu = menu.identifier == NSMenu.appleSubmenuIdentifier
+        populate(menu, with: submenuLoader(root, self, #selector(menuAction(_:)), isAppleMenu))
     }
 
     private func populate(_ menu: NSMenu, with result: MenuSubmenuLoadResult, showsStatus: Bool = true) {

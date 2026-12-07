@@ -4,33 +4,22 @@
 import CoreGraphics
 import Foundation
 import os
-
-enum IntakeEvent: Sendable {
-    case axWindow(AXWindowIntakeEvent)
-    case application(ApplicationIntakeEvent)
-    case activationFactsResolved(ActivationFacts)
-    case focusedAdmissionRetryFactRequestSuperseded(AdmissionRetryExecution)
-    case activeSpaceChanged
-    case cgs(CGSWindowEvent)
-    case display(DisplayConfigurationObserver.DisplayEvent)
-    case hotkeyInvocation(HotkeyInvocation)
-    case intentExpired(intentId: IntentID, deadlineGeneration: UInt64)
-    case ipcCommand(IPCCommandIntake)
-    case mouseDragged(button: MouseEventHandler.MouseButton, location: CGPoint)
-    case mouseMoved(location: CGPoint, modifiersRawValue: UInt64, windowIdUnderPointer: Int?)
-    case mouseScroll(MouseScrollIntake)
-    case nativeFullscreenTransitionExpired(originalToken: WindowToken, generation: Int)
-    case pointerEdgeCrossed(target: Monitor.ID)
-    case pointerEdgeOwnershipChanged
-    case secureInputStateMayHaveChanged(session: UInt32)
-    case systemSleep
-    case systemWake
-    case windowConstraintsResolved(WindowConstraintsFact)
-}
+import Synchronization
 
 struct IPCCommandIntake: Sendable {
     let perform: @MainActor @Sendable (WMController) -> ExternalCommandResult
     let completion: @MainActor @Sendable (ExternalCommandResult) -> Void
+}
+
+struct LeftMouseDownIntake: Sendable {
+    let location: CGPoint
+    let modifiers: CGEventFlags
+    let timestamp: CGEventTimestamp
+    let windowServerFrames: [WindowToken: CGRect]
+    var dragTarget: (location: CGPoint, windowId: Int)?
+    var clickCount: Int64 = 1
+    var scriptGeometryGeneration: UInt64 = 0
+    var scriptGeometryWindowID: UInt32 = 0
 }
 
 struct MouseScrollIntake: Sendable {
@@ -77,26 +66,6 @@ struct MouseScrollIntake: Sendable {
     }
 }
 
-struct StampedIntakeEvent: Sendable {
-    let seq: UInt64
-    let event: IntakeEvent
-    let enqueuedUptimeNs: UInt64?
-
-    init(
-        seq: UInt64,
-        event: IntakeEvent,
-        enqueuedUptimeNs: UInt64? = EventIntakeTrace.shared.isActive ? DispatchTime.now().uptimeNanoseconds : nil
-    ) {
-        self.seq = seq
-        self.event = event
-        self.enqueuedUptimeNs = enqueuedUptimeNs
-    }
-
-    func replacingEvent(with event: IntakeEvent) -> StampedIntakeEvent {
-        StampedIntakeEvent(seq: seq, event: event, enqueuedUptimeNs: enqueuedUptimeNs)
-    }
-}
-
 @MainActor
 protocol EventIntakeSink: AnyObject {
     func handleIntakeEvent(_ stamped: StampedIntakeEvent)
@@ -132,6 +101,7 @@ final class EventIntake {
         var nextSeq: UInt64 = 1
         var orderedEvents: [StampedIntakeEvent] = []
         var spareOrderedEvents: [StampedIntakeEvent] = []
+        var hasPendingLeftMouseButtonEvent = false
         var pendingCGSFrameWindowIds: Set<UInt32> = []
         var pendingAXTitleWindowIds: Set<UInt32> = []
         var openMouseMovedSeq: UInt64?
@@ -173,6 +143,7 @@ final class EventIntake {
     }
 
     private nonisolated let buffer = OSAllocatedUnfairLock(initialState: Buffer())
+    nonisolated let scriptApplicationRegistration = Atomic<UInt64>(0)
     private weak var sink: EventIntakeSink?
 
     nonisolated var lastSeq: UInt64 {
@@ -235,6 +206,7 @@ final class EventIntake {
             state.drainScheduled = false
             state.orderedEvents.removeAll(keepingCapacity: false)
             state.spareOrderedEvents.removeAll(keepingCapacity: false)
+            state.hasPendingLeftMouseButtonEvent = false
             state.pendingCGSFrameWindowIds.removeAll(keepingCapacity: false)
             state.pendingAXTitleWindowIds.removeAll(keepingCapacity: false)
             state.closeMouseCoalescingWindows()
@@ -298,6 +270,11 @@ final class EventIntake {
             removePendingCGSFrameEvents(windowId: windowId, state: &state)
             state.closeMouseCoalescingWindows()
 
+        case .leftMouseDown,
+             .leftMouseUp:
+            state.hasPendingLeftMouseButtonEvent = true
+            state.closeMouseCoalescingWindows()
+
         case let .mouseDragged(button, _):
             switch button {
             case .left:
@@ -344,11 +321,17 @@ final class EventIntake {
         return true
     }
 
-    nonisolated func removePendingMouseEvents() {
+    nonisolated func removePendingMouseEvents(includingButtons: Bool) {
         buffer.withLock { state in
+            if includingButtons {
+                state.hasPendingLeftMouseButtonEvent = false
+            }
             state.closeMouseCoalescingWindows()
             state.orderedEvents.removeAll { stamped in
                 switch stamped.event {
+                case .leftMouseDown,
+                     .leftMouseUp:
+                    return includingButtons
                 case .mouseDragged,
                      .mouseMoved,
                      .mouseScroll:
@@ -386,6 +369,7 @@ final class EventIntake {
             swap(&events, &state.spareOrderedEvents)
             events.removeAll(keepingCapacity: true)
             swap(&events, &state.orderedEvents)
+            state.hasPendingLeftMouseButtonEvent = false
             state.pendingCGSFrameWindowIds.removeAll(keepingCapacity: true)
             state.pendingAXTitleWindowIds.removeAll(keepingCapacity: true)
             state.closeMouseCoalescingWindows()
@@ -415,4 +399,82 @@ final class EventIntake {
     }
 }
 
+extension EventIntake {
+    nonisolated func recordPendingLeftMouseDragTarget(
+        at location: CGPoint, windowId: Int?, timestamp: CGEventTimestamp, hasActivePress: Bool = false
+    ) -> Bool {
+        buffer.withLock { state in
+            guard state.hasPendingLeftMouseButtonEvent else { return false }
+            let pressIndex = state.orderedEvents.lastIndex { stamped in
+                guard case let .leftMouseDown(press) = stamped.event else { return false }
+                return press.timestamp <= timestamp
+            }
+
+            if let windowId {
+                guard let pressIndex, case var .leftMouseDown(press) = state.orderedEvents[pressIndex].event else {
+                    return false
+                }
+                if press.dragTarget == nil {
+                    press.dragTarget = (location, windowId)
+                    state.orderedEvents[pressIndex] = state.orderedEvents[pressIndex]
+                        .replacingEvent(with: .leftMouseDown(press))
+                }
+                return true
+            }
+
+            guard pressIndex != nil || hasActivePress else { return false }
+            let start = pressIndex.map { $0 + 1 } ?? state.orderedEvents.startIndex
+            if let boundary = state.orderedEvents[start...].firstIndex(where: { stamped in
+                switch stamped.event {
+                case .leftMouseDown,
+                     .leftMouseUp: return true
+                default: return false
+                }
+            }), case let .leftMouseUp(location, _) = state.orderedEvents[boundary].event {
+                state.orderedEvents[boundary] = state.orderedEvents[boundary]
+                    .replacingEvent(with: .leftMouseUp(location: location, receivedDragWithoutWindow: true))
+                return true
+            }
+            return pressIndex != nil
+        }
+    }
+}
+
+extension EventIntake {
+    nonisolated static var active: EventIntake? {
+        activeIntake.withLock { $0 }
+    }
+
+    nonisolated static var activeApplicationRegistration: UInt64 {
+        activeIntake.withLock { $0?.scriptApplicationRegistration.load(ordering: .acquiring) ?? 0 }
+    }
+}
+
 private let activeIntake = OSAllocatedUnfairLock<EventIntake?>(initialState: nil)
+
+extension EventIntake {
+    func firstQueuedClose(in tokens: [WindowToken]) -> Int? {
+        let candidates = tokens.map { token in
+            (token: token, generation: AppAXContextRegistry.contexts[token.pid]?.callbackGeneration)
+        }
+        return buffer.withLock { state in
+            var earliest: Int?
+            for stamped in state.orderedEvents {
+                let row: Int?
+                switch stamped.event {
+                case let .cgs(.closed(windowId)):
+                    row = tokens.firstIndex { $0.windowId == Int(windowId) }
+                case let .axWindow(.windowDestroyed(pid, ref, generation)):
+                    row = candidates.firstIndex {
+                        $0.token.pid == pid && $0.token.windowId == ref.windowId
+                            && (generation == nil || $0.generation == generation)
+                    }
+                default:
+                    continue
+                }
+                if let row, row < (earliest ?? tokens.count) { earliest = row }
+            }
+            return earliest
+        }
+    }
+}
