@@ -189,7 +189,8 @@ final class NiriScrollOverlay {
     func present(_ items: [Item], monitor: Monitor, focus: FocusBorder? = nil) -> Bool {
         let visible = monitor.visibleFrame
         let swept = items.filter { $0.isSwept(in: visible) }
-        if panel == nil {
+        let showsPanel = panel == nil
+        if showsPanel {
             guard hasCaptureAccess() else { return Self.declined("niriScrollOverlayNoCaptureAccess") }
             guard let backdropImage = desktopImage ?? backdrop.image(for: monitor) else {
                 return Self.declined("niriScrollOverlayNoBackdrop")
@@ -215,6 +216,11 @@ final class NiriScrollOverlay {
             swept, keeping: items, atFinalFrames: false,
             clip: Self.clipRect(for: items, in: visible, offset: travel), focus: focus
         )
+        if showsPanel {
+            // The first commit hands every full-size image to the window server, which takes tens
+            // of milliseconds. Paying it here keeps it before the caller starts the motion's clock.
+            CATransaction.flush()
+        }
         return true
     }
 
