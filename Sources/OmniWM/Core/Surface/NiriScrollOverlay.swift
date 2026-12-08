@@ -25,6 +25,10 @@ final class NiriScrollOverlay {
             abs(frame.minX - presented.minX)
         }
 
+        var isAtRest: Bool {
+            abs(frame.minX - presented.minX) <= 0.5 && abs(frame.minY - presented.minY) <= 0.5
+        }
+
         // The motion runs from `presented` to `frame`, so this is everywhere the window passes.
         func isSwept(in visible: CGRect) -> Bool {
             frame.union(presented).intersects(visible)
@@ -46,6 +50,9 @@ final class NiriScrollOverlay {
     private static let clipOpeningDistance: CGFloat = 200
     private static let previewRefreshInterval: TimeInterval = 20
     private static let maximumShapeMismatch: CGFloat = 2
+    private static let motionKey = "niriScrollOverlay.motion"
+    // A motion retargeted this often in one scroll is not one the samples can follow.
+    private static let maximumMotionRebuilds = 4
 
     private let ownedWindowRegistry: OwnedWindowRegistry
     private let capture: OverviewThumbnailCapture
@@ -70,6 +77,11 @@ final class NiriScrollOverlay {
     private var desktopImage: CGImage?
     private var desktopCapturedAt: TimeInterval = -.infinity
     private var desktopCapture: Task<Void, Never>?
+    private var visibleFrame: CGRect = .zero
+    private var focus: FocusBorder?
+    private(set) var motion: NiriScrollOverlayMotion?
+    private var motionFocus: WindowHandle?
+    private var motionBuilds = 0
 
     var isVisible: Bool {
         panel != nil
@@ -211,6 +223,8 @@ final class NiriScrollOverlay {
         handoff?.cancel()
         handoff = nil
         lastPresentedAt = CACurrentMediaTime()
+        visibleFrame = visible
+        self.focus = focus
         let travel = items.map(\.remainingTravel).max() ?? 0
         place(
             swept, keeping: items, atFinalFrames: false,
@@ -224,6 +238,103 @@ final class NiriScrollOverlay {
         return true
     }
 
+    /// Hands the rest of the motion to the window server, which then draws every frame itself, so
+    /// a busy main thread no longer holds the images back. Each tick only checks that the layout is
+    /// still on the sampled path and samples again when a new command has retargeted it.
+    func follow(
+        _ items: [Item],
+        at time: TimeInterval,
+        sampler makeSampler: () -> (@MainActor (TimeInterval) -> [Item])?
+    ) {
+        guard panel != nil, motionBuilds <= Self.maximumMotionRebuilds else { return }
+        let drawn = items.filter { layers[$0.handle] != nil }
+        if let motion, motionFocus == focus?.handle, motion.predicts(drawn, at: time) { return }
+        motionBuilds += 1
+        guard motionBuilds <= Self.maximumMotionRebuilds else {
+            FallbackFiringRecorder.shared.note(.capture, "niriScrollOverlayMotionAbandoned")
+            removeMotion()
+            return
+        }
+        if motion != nil {
+            FallbackFiringRecorder.shared.note(.capture, "niriScrollOverlayMotionRetargeted")
+        }
+        guard let sampler = makeSampler(),
+              let sampled = NiriScrollOverlayMotion.sample(from: time, in: visibleFrame, sampler)
+        else {
+            FallbackFiringRecorder.shared.note(.capture, "niriScrollOverlayMotionUnsettled")
+            removeMotion()
+            return
+        }
+        install(sampled)
+    }
+
+    private func install(_ motion: NiriScrollOverlayMotion) {
+        guard let root = panel?.contentView?.layer else { return }
+        let begin = root.convertTime(motion.start, from: nil)
+        let keyTimes = motion.keyTimes
+        func keyframes(_ keyPath: String, _ values: [Any]) -> CAKeyframeAnimation {
+            let animation = CAKeyframeAnimation(keyPath: keyPath)
+            animation.values = values
+            animation.keyTimes = keyTimes
+            animation.calculationMode = .linear
+            animation.beginTime = begin
+            animation.duration = motion.duration
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+            return animation
+        }
+        func local(_ rect: CGRect) -> CGRect {
+            rect.offsetBy(dx: -panelFrame.minX, dy: -panelFrame.minY)
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (handle, layer) in layers {
+            guard let frames = motion.frames(for: handle) else {
+                layer.removeAnimation(forKey: Self.motionKey)
+                continue
+            }
+            layer.add(
+                keyframes("position", frames.map { NSValue(point: local($0).center) }),
+                forKey: Self.motionKey
+            )
+        }
+        if let clipMask {
+            let clips = motion.clips.map(local)
+            clipMask.add(keyframes("position", clips.map { NSValue(point: $0.center) }), forKey: Self.motionKey)
+            clipMask.add(
+                keyframes("bounds", clips.map { NSValue(rect: CGRect(origin: .zero, size: $0.size)) }),
+                forKey: Self.motionKey + ".bounds"
+            )
+        }
+        if let focus, let tree = focusBorder, let frames = motion.frames(for: focus.handle) {
+            let scale = root.contentsScale
+            let positions = frames.map {
+                NSValue(point: focus.config.resolvedGeometry(for: local($0), scale: scale).surfaceFrame.center)
+            }
+            tree.containerLayer.add(keyframes("position", positions), forKey: Self.motionKey)
+        } else {
+            focusBorder?.containerLayer.removeAnimation(forKey: Self.motionKey)
+        }
+        CATransaction.commit()
+        self.motion = motion
+        motionFocus = focus?.handle
+    }
+
+    private func removeMotion() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in layers.values {
+            layer.removeAnimation(forKey: Self.motionKey)
+        }
+        clipMask?.removeAnimation(forKey: Self.motionKey)
+        clipMask?.removeAnimation(forKey: Self.motionKey + ".bounds")
+        focusBorder?.containerLayer.removeAnimation(forKey: Self.motionKey)
+        CATransaction.commit()
+        motion = nil
+        motionFocus = nil
+    }
+
     func finish(settling items: [Item], focus: FocusBorder? = nil) {
         guard panel != nil else { return }
         watchdog?.cancel()
@@ -233,6 +344,7 @@ final class NiriScrollOverlay {
             stop()
             return
         }
+        removeMotion()
         place(
             expected, keeping: items, atFinalFrames: true,
             clip: Self.clipRect(for: items, in: panelFrame, offset: 0), focus: focus
@@ -272,6 +384,10 @@ final class NiriScrollOverlay {
         drawnFocusBorder = nil
         drawnFocusBorderSize = .zero
         CATransaction.commit()
+        motion = nil
+        motionFocus = nil
+        motionBuilds = 0
+        focus = nil
     }
 
     func release() {

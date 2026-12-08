@@ -148,6 +148,9 @@ extension NiriLayoutHandler {
             driver.holdMotionStart(in: wsId, until: start)
             engine.holdAnimations(in: wsId, until: start)
         }
+        if presented {
+            overlay.follow(items, at: time) { [weak self] in self?.scrollOverlaySampler(in: wsId) }
+        }
         return presented
     }
 
@@ -158,8 +161,24 @@ extension NiriLayoutHandler {
         return created
     }
 
+    private func scrollOverlaySampler(
+        in wsId: WorkspaceDescriptor.ID
+    ) -> (@MainActor (TimeInterval) -> [NiriScrollOverlay.Item])? {
+        guard let sample = stripPlacementSampler(in: wsId) else { return nil }
+        return { [weak self] time in
+            self?.scrollOverlayItems(in: wsId, from: sample(time)) ?? []
+        }
+    }
+
     private func scrollOverlayItems(in wsId: WorkspaceDescriptor.ID, at time: TimeInterval) -> [NiriScrollOverlay.Item] {
-        guard let controller, let placements = stripPlacements(in: wsId, at: time) else { return [] }
+        scrollOverlayItems(in: wsId, from: stripPlacements(in: wsId, at: time))
+    }
+
+    private func scrollOverlayItems(
+        in wsId: WorkspaceDescriptor.ID,
+        from placements: [WindowToken: StripPlacement]?
+    ) -> [NiriScrollOverlay.Item] {
+        guard let controller, let placements else { return [] }
         return controller.workspaceManager.entries(in: wsId).compactMap { entry in
             guard entry.mode != .floating,
                   let placement = placements[entry.token],

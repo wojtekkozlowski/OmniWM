@@ -409,6 +409,14 @@ extension NiriLayoutHandler {
         in workspaceId: WorkspaceDescriptor.ID,
         at time: TimeInterval
     ) -> [WindowToken: StripPlacement]? {
+        stripPlacementSampler(in: workspaceId)?(time)
+    }
+
+    /// Samples ``stripPlacements(in:at:)`` at any number of moments of the current motion, paying
+    /// for the snapshot and the settled layout once.
+    func stripPlacementSampler(
+        in workspaceId: WorkspaceDescriptor.ID
+    ) -> (@MainActor (TimeInterval) -> [WindowToken: StripPlacement])? {
         guard let controller,
               let engine = controller.niriEngine,
               let monitor = controller.workspaceManager.monitor(for: workspaceId),
@@ -435,8 +443,6 @@ extension NiriLayoutHandler {
             sampledAnimationTime: Self.afterAnyMotion,
             isSettled: true
         )
-        let settledFrames = settled.frames
-        let settledHidden = settled.hiddenHandles
         engine.revealsAllColumns = true
         defer { engine.revealsAllColumns = false }
         let strip = calculateOnDemandFrames(
@@ -446,26 +452,37 @@ extension NiriLayoutHandler {
             sampledAnimationTime: Self.afterAnyMotion,
             isSettled: false
         )
-        let stripFrames = strip.frames
-        let stripHidden = strip.hiddenHandles
-        let live = calculateOnDemandFrames(
-            snapshot: snapshot,
-            engine: engine,
-            monitor: monitor,
-            sampledAnimationTime: time,
-            isSettled: false
-        ).frames
-        var placements: [WindowToken: StripPlacement] = [:]
-        for (token, frame) in stripFrames where stripHidden[token] == nil {
-            let rests = settledHidden[token] == nil
-                && settledFrames[token]?.approximatelyEqual(to: frame, tolerance: 1) == true
-            placements[token] = StripPlacement(
-                frame: frame,
-                presented: live[token] ?? frame,
-                hiddenAtRest: !rests
-            )
+        var resting: [WindowToken: (frame: CGRect, hiddenAtRest: Bool)] = [:]
+        for (token, frame) in strip.frames where strip.hiddenHandles[token] == nil {
+            let rests = settled.hiddenHandles[token] == nil
+                && settled.frames[token]?.approximatelyEqual(to: frame, tolerance: 1) == true
+            resting[token] = (frame, !rests)
         }
-        return placements
+        return { [weak self] time in
+            guard let self else { return [:] }
+            engine.previewsLayout = true
+            engine.revealsAllColumns = true
+            defer {
+                engine.revealsAllColumns = false
+                engine.previewsLayout = false
+            }
+            let live = calculateOnDemandFrames(
+                snapshot: snapshot,
+                engine: engine,
+                monitor: monitor,
+                sampledAnimationTime: time,
+                isSettled: false
+            ).frames
+            var placements: [WindowToken: StripPlacement] = [:]
+            for (token, rest) in resting {
+                placements[token] = StripPlacement(
+                    frame: rest.frame,
+                    presented: live[token] ?? rest.frame,
+                    hiddenAtRest: rest.hiddenAtRest
+                )
+            }
+            return placements
+        }
     }
 
     private func calculateOnDemandFrames(
