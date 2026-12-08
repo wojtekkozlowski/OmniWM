@@ -77,9 +77,9 @@ extension NiriLayoutHandler {
         if animationsOngoing {
             // A size change needs the apps to draw, so the overlay stays out of those motions
             // entirely rather than computing placements it cannot use.
-            if !engine.hasAnySizeAnimationRunning(in: wsId),
-               presentScrollOverlay(wsId: wsId, engine: engine, monitor: monitor, at: targetTime)
-            {
+            if engine.hasAnySizeAnimationRunning(in: wsId) {
+                FallbackFiringRecorder.shared.note(.capture, "niriScrollOverlayColumnResizing")
+            } else if presentScrollOverlay(wsId: wsId, engine: engine, monitor: monitor, at: targetTime) {
                 return
             }
             scrollOverlays[monitor.id]?.stop()
@@ -134,7 +134,11 @@ extension NiriLayoutHandler {
         let driver = controller.workspaceManager.animationDriver
         guard !driver.hasGesture(in: wsId) else { return false }
         let items = scrollOverlayItems(in: wsId, at: time)
-        guard !items.isEmpty, items.allSatisfy(\.keepsSize) else { return false }
+        guard !items.isEmpty else { return false }
+        guard items.allSatisfy(\.keepsSize) else {
+            FallbackFiringRecorder.shared.note(.capture, "niriScrollOverlaySizeChanges")
+            return false
+        }
         let overlay = scrollOverlay(for: monitor, controller: controller)
         let wasVisible = overlay.isVisible
         let presented = overlay.present(items, monitor: monitor, focus: scrollOverlayFocus(in: wsId))

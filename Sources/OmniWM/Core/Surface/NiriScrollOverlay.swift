@@ -89,7 +89,7 @@ final class NiriScrollOverlay {
         self.hasCaptureAccess = hasCaptureAccess
         self.windowBounds = windowBounds
         capture = previewCapture ?? OverviewThumbnailCapture(
-            consumer: .workspaceSwipe,
+            consumer: .niriScrollOverlay,
             hasCaptureAccess: hasCaptureAccess,
             adoptsProvisionalPreviews: false,
             maximumRetainedBytes: 512 * 1_024 * 1_024
@@ -181,23 +181,31 @@ final class NiriScrollOverlay {
         capture.remove(token: token)
     }
 
+    private static func declined(_ reason: String) -> Bool {
+        FallbackFiringRecorder.shared.note(.capture, reason)
+        return false
+    }
+
     func present(_ items: [Item], monitor: Monitor, focus: FocusBorder? = nil) -> Bool {
         let visible = monitor.visibleFrame
         let swept = items.filter { $0.isSwept(in: visible) }
         if panel == nil {
-            guard hasCaptureAccess(), let backdropImage = desktopImage ?? backdrop.image(for: monitor) else {
-                return false
+            guard hasCaptureAccess() else { return Self.declined("niriScrollOverlayNoCaptureAccess") }
+            guard let backdropImage = desktopImage ?? backdrop.image(for: monitor) else {
+                return Self.declined("niriScrollOverlayNoBackdrop")
             }
             let parked = swept.filter { !visible.contains($0.presented) }
             guard parked.allSatisfy({ image(for: $0) != nil }) else {
                 request(parked.filter { image(for: $0) == nil }, monitor: monitor, firstFrameOnly: true)
-                return false
+                return Self.declined("niriScrollOverlayParkedImageMissing")
             }
             captureOnScreenWindows(swept, in: visible)
-            guard swept.allSatisfy({ image(for: $0) != nil }) else { return false }
+            guard swept.allSatisfy({ image(for: $0) != nil }) else {
+                return Self.declined("niriScrollOverlayOnScreenImageMissing")
+            }
             show(backdropImage: backdropImage, monitor: monitor)
         } else if !swept.allSatisfy({ image(for: $0) != nil }) {
-            return false
+            return Self.declined("niriScrollOverlayImageLostMidMotion")
         }
         handoff?.cancel()
         handoff = nil
