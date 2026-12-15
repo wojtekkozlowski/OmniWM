@@ -51,6 +51,8 @@ Releases are built on a Mac with Xcode 27 and the Swift snapshot `.swift-version
 OMNIWM_APP_NAME="OmniWM Dev" OMNIWM_BUNDLE_ID=com.barut.OmniWM.dev OMNIWM_SIGNING_IDENTITY=omniwm ./Scripts/package-app.sh release dev
 ```
 
+The script first runs upstream's release checks, which type-check the Luau configuration and shell files with a `luau-check` built by Nix (`make setup-tools`). On a Mac without Nix, run a copy of the script without the `make -C "$ROOT_DIR" release-check` line and with `ROOT_DIR` set to the checkout. The check covers only Luau files, which the fork does not change.
+
 ## Known limitations of the overlay
 
 - Motions that change a window's size use the Accessibility path, including resizing a column, moving a window into or out of a stack, and a close that resizes a neighbour. Opening a window does too, because it has no captured image yet.
