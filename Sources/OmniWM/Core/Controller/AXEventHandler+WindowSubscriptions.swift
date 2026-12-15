@@ -10,6 +10,15 @@ extension AXEventHandler {
         noteWindowSubscriptionIdentityChanged()
     }
 
+    func retainPreparedWindowSubscriptions(_ windowIds: [UInt32]) -> Bool {
+        guard !windowIds.isEmpty else { return true }
+        for windowId in windowIds {
+            preparedWindowSubscriptionRetainCounts[windowId, default: 0] += 1
+        }
+        noteWindowSubscriptionIdentityChanged()
+        return windowIds.allSatisfy(hasSuccessfulWindowSubscription)
+    }
+
     @discardableResult
     func releasePreparedWindowSubscription(_ windowId: UInt32) -> Bool {
         guard let count = preparedWindowSubscriptionRetainCounts[windowId] else { return false }
@@ -76,6 +85,19 @@ extension AXEventHandler {
         return ids.sorted()
     }
 
+    var currentWindowSubscriptionRevision: UInt64? {
+        lastSuccessfulWindowSubscriptionRevision == windowSubscriptionIdentityRevision
+            ? windowSubscriptionIdentityRevision : nil
+    }
+
+    func hasSuccessfulWindowSubscription(_ windowId: UInt32) -> Bool {
+        let ids = lastSuccessfulWindowSubscriptionIds.span
+        for index in ids.indices where ids[index] == windowId {
+            return true
+        }
+        return false
+    }
+
     func refreshWindowSubscriptions() {
         let desiredIds = desiredWindowSubscriptionIds()
         guard !desiredIds.isEmpty else { return }
@@ -86,6 +108,9 @@ extension AXEventHandler {
         }
         guard lastWindowSubscriptionFailureRevision != windowSubscriptionIdentityRevision else { return }
 
+        if lastSuccessfulWindowSubscriptionRevision == windowSubscriptionIdentityRevision {
+            beginWindowSubscriptionIdentityTransition()
+        }
         guard subscribeToWindows(desiredIds) else {
             lastWindowSubscriptionFailureRevision = windowSubscriptionIdentityRevision
             FallbackFiringRecorder.shared.note(.skylight, "windowSubscriptionFailed")
@@ -104,7 +129,7 @@ extension AXEventHandler {
     }
 
     private func noteWindowSubscriptionIdentityChanged() {
-        windowSubscriptionIdentityRevision &+= 1
+        beginWindowSubscriptionIdentityTransition()
         refreshWindowSubscriptions()
     }
 }

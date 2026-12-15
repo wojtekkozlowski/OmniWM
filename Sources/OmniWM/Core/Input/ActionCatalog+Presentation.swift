@@ -37,13 +37,12 @@ extension ActionCatalog {
             IPCWindowStateCommand.close.actionSpec(),
             openMenuAnywhereActionSpec,
             openSettingsActionSpec,
-            action(
-                id: "openWelcome", command: .openWelcome, category: .focus, binding: .unassigned,
-                visibility: .unassignable, keywords: ["welcome", "setup", "preset", "guide", "tour"]
-            ),
+            openCommunityActionSpec,
+            openWelcomeActionSpec,
             setWindowMarkActionSpec,
             removeWindowMarkActionSpec,
             renameWorkspaceActionSpec,
+            toggleInactiveDimmingActionSpec,
             IPCPresentationCommand.workspaceBar.actionSpec(),
             IPCPresentationCommand.hiddenBar.actionSpec(),
             IPCPresentationCommand.quakeTerminal.actionSpec(),
@@ -57,6 +56,16 @@ extension ActionCatalog {
             IPCPresentationCommand.overview.actionSpec(),
             IPCPresentationCommand.systemStats.actionSpec()
         ])
+    }
+
+    private static var toggleInactiveDimmingActionSpec: ActionSpec {
+        action(
+            id: "toggleInactiveDimming",
+            command: .inactiveDimming(.toggle),
+            category: .focus,
+            binding: .unassigned,
+            keywords: ["dim", "dimming", "inactive", "unfocused", "brightness"]
+        )
     }
 
     private static var toggleFloatingFocusActionSpec: ActionSpec {
@@ -79,16 +88,12 @@ extension ActionCatalog {
         )
     }
 
-    static var openMenuAnywhereTitle: LocalizedStringResource {
-        LocalizedStringResource(
-            "command.menu.openAnywhere", defaultValue: "Open Menu Anywhere", table: "Commands", bundle: .omniWM
-        )
+    static var openMenuAnywhereTitle: String {
+        "Open Menu Anywhere"
     }
 
-    static var renameWorkspaceTitle: LocalizedStringResource {
-        LocalizedStringResource(
-            "command.workspace.rename", defaultValue: "Rename Workspace", table: "Commands", bundle: .omniWM
-        )
+    static var renameWorkspaceTitle: String {
+        "Rename Workspace"
     }
 
     private static var renameWorkspaceActionSpec: ActionSpec {
@@ -102,15 +107,29 @@ extension ActionCatalog {
         )
     }
 
-    static var openSettingsTitle: LocalizedStringResource {
-        LocalizedStringResource(
-            "command.settings.open", defaultValue: "Open Settings", table: "Commands", bundle: .omniWM
+    static var openSettingsTitle: String {
+        "Open Settings"
+    }
+
+    static var openCommunityTitle: String {
+        "Open Community"
+    }
+
+    static var openWelcomeTitle: String {
+        "Welcome to OmniWM"
+    }
+
+    private static var openCommunityActionSpec: ActionSpec {
+        action(
+            id: "openCommunity", command: .openCommunity, category: .focus, binding: .unassigned,
+            keywords: ["community", "store", "styles", "widgets", "packages"]
         )
     }
 
-    static var openWelcomeTitle: LocalizedStringResource {
-        LocalizedStringResource(
-            "command.welcome.open", defaultValue: "Welcome to OmniWM", table: "Commands", bundle: .omniWM
+    private static var openWelcomeActionSpec: ActionSpec {
+        action(
+            id: "openWelcome", command: .openWelcome, category: .focus, binding: .unassigned,
+            visibility: .unassignable, keywords: ["welcome", "setup", "preset", "guide", "tour"]
         )
     }
 
@@ -119,7 +138,7 @@ extension ActionCatalog {
             id: "openSettings",
             command: .openSettings,
             category: .focus,
-            binding: KeyBinding(keyCode: UInt32(kVK_ANSI_Comma), modifiers: HyperKeyModifiers.default.carbonMask),
+            binding: .unassigned,
             keywords: ["settings", "preferences", "options"]
         )
     }

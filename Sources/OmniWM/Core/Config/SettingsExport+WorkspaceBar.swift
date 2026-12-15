@@ -15,6 +15,7 @@ extension SettingsExport {
         var position: WorkspaceBarPosition
         var notchMode: WorkspaceBarNotchMode
         var notchActiveZoneWidth: Double
+        var fillLeftOfNotchWidth: WorkspaceBarFillWidth?
         var fullWidth: Bool = false
         var fullWidthNotchMode: WorkspaceBarFullWidthNotchMode = .rightOfNotch
         var fullWidthIgnoresDock = false
@@ -28,7 +29,7 @@ extension SettingsExport {
         var edgeReveal = true
         var autoHideRevealDelayMilliseconds: Double = 0
         var autoHideHideDelayMilliseconds: Double = 0
-        var revealModifier: WorkspaceBarRevealModifier
+        var revealModifier: ModifierChord
         var revealHoldMilliseconds: Double
         var hideInNativeFullscreen: Bool
         var height: Double
@@ -62,6 +63,7 @@ extension SettingsExport.WorkspaceBar {
         position = try container.decode(WorkspaceBarPosition.self, forKey: .position)
         notchMode = try container.decode(WorkspaceBarNotchMode.self, forKey: .notchMode)
         notchActiveZoneWidth = try container.decode(Double.self, forKey: .notchActiveZoneWidth)
+        fillLeftOfNotchWidth = try container.decodeIfPresent(WorkspaceBarFillWidth.self, forKey: .fillLeftOfNotchWidth)
         fullWidth = try container.decode(.fullWidth, or: defaults.fullWidth)
         fullWidthNotchMode = try container.decode(.fullWidthNotchMode, or: defaults.fullWidthNotchMode)
         fullWidthIgnoresDock = try container.decode(.fullWidthIgnoresDock, or: defaults.fullWidthIgnoresDock)
@@ -81,7 +83,7 @@ extension SettingsExport.WorkspaceBar {
             .autoHideHideDelayMilliseconds,
             or: defaults.autoHideHideDelayMilliseconds
         )
-        revealModifier = try container.decode(WorkspaceBarRevealModifier.self, forKey: .revealModifier)
+        revealModifier = try container.decode(ModifierChord.self, forKey: .revealModifier)
         revealHoldMilliseconds = try container.decode(Double.self, forKey: .revealHoldMilliseconds)
         hideInNativeFullscreen = try container.decode(Bool.self, forKey: .hideInNativeFullscreen)
         height = try container.decode(Double.self, forKey: .height)

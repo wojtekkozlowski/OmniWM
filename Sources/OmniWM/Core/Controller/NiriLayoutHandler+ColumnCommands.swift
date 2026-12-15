@@ -17,7 +17,7 @@ extension NiriLayoutHandler {
     ) -> StructuralMutationOutcome {
         guard direction == .left || direction == .right else { return .unchanged }
         return performStructuralMutation(handle: handle) { ctx, state in
-            guard ctx.engine.consumeOrExpelWindow(
+            switch ctx.engine.consumeOrExpelWindow(
                 ctx.windowNode,
                 direction: direction,
                 context: .init(
@@ -29,12 +29,14 @@ extension NiriLayoutHandler {
                 ),
                 state: &state,
                 allowEdgeWrap: false
-            ) else {
-                return nil
+            ) {
+            case .changed:
+                NiriStructuralMutation(operation: .windowConsumedOrExpelled(token: ctx.windowNode.token))
+            case let .lacksRoom(neighbor):
+                swapColumn(withColumnAt: neighbor, in: ctx, state: &state)
+            case .unchanged:
+                nil
             }
-            return NiriStructuralMutation(
-                operation: .windowConsumedOrExpelled(token: ctx.windowNode.token)
-            )
         }
     }
 
@@ -53,7 +55,7 @@ extension NiriLayoutHandler {
                   projectedColumns.indices.contains(projectedIndex + 1),
                   let movedToken = projectedColumns[projectedIndex + 1].windows.last?.token
             else { return nil }
-            guard ctx.engine.consumeWindowIntoColumn(
+            switch ctx.engine.consumeWindowIntoColumn(
                 focusedColumn: column,
                 context: .init(
                     workspaceId: ctx.wsId,
@@ -63,13 +65,31 @@ extension NiriLayoutHandler {
                     orientation: ctx.orientation
                 ),
                 state: &state
-            ) else {
+            ) {
+            case .changed:
+                return NiriStructuralMutation(operation: .windowConsumedOrExpelled(token: movedToken))
+            case let .lacksRoom(neighbor):
+                return swapColumn(withColumnAt: neighbor, in: ctx, state: &state)
+            case .unchanged:
                 return nil
             }
-            return NiriStructuralMutation(
-                operation: .windowConsumedOrExpelled(token: movedToken)
-            )
         }
+    }
+
+    func swapColumn(
+        withColumnAt neighbor: Int,
+        in ctx: NiriOperationContext,
+        state: inout ViewportState
+    ) -> NiriStructuralMutation? {
+        guard let column = ctx.engine.findColumn(containing: ctx.windowNode, in: ctx.wsId),
+              ctx.engine.swapColumn(
+                  column,
+                  withColumnAt: neighbor,
+                  context: ctx.interactionContext(motion: ctx.motion),
+                  state: &state
+              )
+        else { return nil }
+        return NiriStructuralMutation(operation: .columnMoved)
     }
 
     func expelWindowFromColumn() {
@@ -153,20 +173,41 @@ extension NiriLayoutHandler {
 
     func moveColumn(
         containing handle: WindowHandle,
-        target: NiriColumnMoveTarget
+        target: NiriColumnMoveTarget,
+        preservingViewport: Bool = false
     ) -> StructuralMutationOutcome {
-        performStructuralMutation(handle: handle) { ctx, state in
+        performStructuralMutation(handle: handle, preservesViewport: preservingViewport) { ctx, state in
             guard let column = ctx.engine.findColumn(containing: ctx.windowNode, in: ctx.wsId) else { return nil }
             let oldFrames = ctx.engine.captureWindowFrames(in: ctx.wsId)
             guard ctx.engine.moveColumn(
                 column,
                 target: target,
                 context: ctx.interactionContext(motion: ctx.motion),
-                state: &state
+                state: &state,
+                preservingViewport: preservingViewport
             ) else { return nil }
             ctx.prepareCapturedAnimation(oldFrames: oldFrames)
             return NiriStructuralMutation(operation: .columnMoved)
         }
+    }
+
+    func moveOverviewColumn(
+        containing handle: WindowHandle,
+        target: NiriColumnMoveTarget
+    ) -> StructuralMutationOutcome {
+        guard let controller, let engine = controller.niriEngine,
+              let workspaceId = controller.workspaceManager.workspace(for: handle.id),
+              let node = engine.findNode(for: handle, in: workspaceId),
+              let column = engine.column(of: node),
+              let columnIndex = engine.columnIndex(of: column, in: workspaceId)
+        else { return .unchanged }
+
+        let activeIndex = controller.workspaceManager.niriViewportState(for: workspaceId).activeColumnIndex
+        let movesBackgroundColumn = activeIndex != columnIndex
+        return moveColumn(
+            containing: handle, target: target,
+            preservingViewport: movesBackgroundColumn || preservedOverviewViewports.contains(workspaceId)
+        )
     }
 
     func moveColumnPreservingFocus(

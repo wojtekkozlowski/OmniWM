@@ -206,16 +206,18 @@ final class NiriTargetedViewportTests: XCTestCase {
 
     func testMovingAnotherColumnDropsStaleRemovalRestoreMarkers() throws {
         var fixture = makeFixture()
-        fixture.state.activatePrevColumnOnRemoval = -123
-        fixture.state.viewOffsetToRestore = -456
+        fixture.state.activatePrevColumnOnRemoval = fixture.state.viewOffset
+        fixture.state.fullscreenViewportRestore = NiriFullscreenViewportRestore(
+            token: fixture.focusedToken, offset: fixture.state.viewOffset, geometry: fixture.context.sizingGeometry
+        )
 
         XCTAssertTrue(fixture.engine.moveColumnPreservingFocus(
-            fixture.columns[4], target: .first, focused: fixture.focusedColumn,
+            try XCTUnwrap(fixture.columns.last), target: .first, focused: fixture.focusedColumn,
             context: fixture.context, state: &fixture.state
         ))
 
         XCTAssertNil(fixture.state.activatePrevColumnOnRemoval)
-        XCTAssertNil(fixture.state.viewOffsetToRestore)
+        XCTAssertNil(fixture.state.fullscreenViewportRestore)
     }
 
     func testMovingAnotherColumnPastAProjectionExcludedColumnKeepsTheFocusedFrame() throws {
@@ -236,6 +238,24 @@ final class NiriTargetedViewportTests: XCTestCase {
 
         XCTAssertEqual(fixture.columnOrder(), [5, 0, 1, 2, 3, 4].map { fixture.tokens[$0] })
         XCTAssertEqual(fixture.state.selectedNodeId, selection)
+        XCTAssertEqual(try XCTUnwrap(fixture.focusedFrame()), before)
+    }
+
+    func testReorderingAnExcludedStripCanKeepTheViewport() throws {
+        var fixture = makeFixture(columnCount: 6, focusedIndex: 2)
+        fixture.engine.setProjectionExclusions([fixture.tokens[1]], in: fixture.workspaceId)
+        let focused = try XCTUnwrap(fixture.engine.findNode(for: fixture.focusedToken, in: fixture.workspaceId))
+        fixture.engine.ensureProjectedSelectionVisible(
+            node: focused, context: fixture.context, state: &fixture.state,
+            animationConfig: nil, fromContainerIndex: nil
+        )
+        let before = try XCTUnwrap(fixture.focusedFrame())
+        XCTAssertTrue(fixture.engine.moveColumn(
+            fixture.columns[3], target: .last, context: fixture.context,
+            state: &fixture.state, preservingViewport: true
+        ))
+        XCTAssertEqual(fixture.columnOrder(), [0, 1, 2, 4, 5, 3].map { fixture.tokens[$0] })
+        XCTAssertEqual(fixture.state.activeColumnIndex, fixture.tokens.count - 1)
         XCTAssertEqual(try XCTUnwrap(fixture.focusedFrame()), before)
     }
 

@@ -293,10 +293,7 @@ extension NiriLayoutEngine {
         let cacheKey = NiriAxisSolveKey(
             containerRevision: container.axisSolveRevision,
             configurationRevision: axisSolveConfigurationRevision,
-            availableSpace: axis.availableSpace,
-            gap: axis.gap,
-            isTabbed: axis.isTabbed,
-            isVertical: axis.orientation == .vertical
+            axis: axis
         )
         let windowSpan = windows.span
         let outputs: [NiriAxisSolver.Output]

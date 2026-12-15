@@ -37,6 +37,7 @@ struct SettingsFileModel: Codable, Equatable {
     var monitorNiriOverrides: [MonitorNiriSettings]
     var monitorDwindleOverrides: [MonitorDwindleSettings]
     var monitorGapOverrides: [MonitorGapSettings]
+    var monitorBorderOverrides: [MonitorBorderSettings]
     var shellPermissions: ShellPermissionDecisions
 
     struct General: Codable, Equatable {
@@ -50,9 +51,10 @@ struct SettingsFileModel: Codable, Equatable {
         var animationsEnabled: Bool
         var animationSpeed: Double?
         var slideWorkspaceSwitches: Bool?
+        var focusBorderFadeIn: Bool?
+        var focusBorderFadeInDuration: Double?
         var pausePalettePasteDuringSecureInput: Bool?
         var showSecureInputExplanation: Bool?
-        var language: String?
         var workspaceAutoBackAndForth: Bool?
         var workspaceSwitchWrapAround: Bool?
         var restoreReopenedAppWindows: Bool?
@@ -64,6 +66,7 @@ struct SettingsFileModel: Codable, Equatable {
 
     struct Appearance: Codable, Equatable {
         var tabRailAppIcons: Bool
+        var tabRailMode: TabRailMode
     }
 }
 
@@ -80,9 +83,10 @@ extension SettingsFileModel.General {
             animationsEnabled: export.animationsEnabled,
             animationSpeed: AnimationSpeed.normalized(export.animationSpeed),
             slideWorkspaceSwitches: export.slideWorkspaceSwitches,
+            focusBorderFadeIn: export.focusBorderFadeIn,
+            focusBorderFadeInDuration: FocusBorderFadeDuration.normalized(export.focusBorderFadeInDuration),
             pausePalettePasteDuringSecureInput: export.pausePalettePasteDuringSecureInput,
             showSecureInputExplanation: export.showSecureInputExplanation,
-            language: export.language,
             workspaceAutoBackAndForth: export.workspaceAutoBackAndForth,
             workspaceSwitchWrapAround: export.workspaceSwitchWrapAround,
             restoreReopenedAppWindows: export.restoreReopenedAppWindows
@@ -93,6 +97,10 @@ extension SettingsFileModel.General {
         export.workspaceAutoBackAndForth = workspaceAutoBackAndForth ?? false
         export.workspaceSwitchWrapAround = workspaceSwitchWrapAround ?? true
         export.restoreReopenedAppWindows = restoreReopenedAppWindows ?? false
+        export.focusBorderFadeIn = focusBorderFadeIn ?? false
+        export.focusBorderFadeInDuration = FocusBorderFadeDuration.normalized(
+            focusBorderFadeInDuration ?? FocusBorderFadeDuration.defaultValue
+        )
     }
 }
 
@@ -100,6 +108,12 @@ extension SettingsFileModel.Appearance {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         tabRailAppIcons = try container.decodeIfPresent(Bool.self, forKey: .tabRailAppIcons) ?? false
+        tabRailMode = try container.decodeIfPresent(TabRailMode.self, forKey: .tabRailMode) ?? .reserved
+    }
+
+    func apply(to export: inout SettingsExport) {
+        export.tabRailAppIcons = tabRailAppIcons
+        export.tabRailMode = tabRailMode
     }
 }
 
@@ -153,6 +167,7 @@ extension SettingsFileModel {
         ) ?? []
         monitorGapOverrides = try container
             .decodeIfPresent([MonitorGapSettings].self, forKey: .monitorGapOverrides) ?? []
+        monitorBorderOverrides = try Self.decodeOptionalTable(.monitorBorderOverrides, from: container) ?? []
         shellPermissions = try container
             .decodeIfPresent(ShellPermissionDecisions.self, forKey: .shellPermissions) ?? ShellPermissionDecisions()
     }
@@ -184,7 +199,10 @@ extension SettingsFileModel {
         clipboard = export.clipboard
         quakeTerminal = export.quakeTerminal
         scratchpads = export.scratchpads
-        appearance = Appearance(tabRailAppIcons: export.tabRailAppIcons)
+        appearance = Appearance(
+            tabRailAppIcons: export.tabRailAppIcons,
+            tabRailMode: export.tabRailMode
+        )
         hotkeys = export.hotkeyBindings
         workspaces = export.workspaceConfigurations
         appRules = export.appRules
@@ -193,6 +211,7 @@ extension SettingsFileModel {
         monitorNiriOverrides = export.monitorNiriSettings
         monitorDwindleOverrides = export.monitorDwindleSettings
         monitorGapOverrides = export.monitorGapSettings
+        monitorBorderOverrides = export.monitorBorderSettings
         shellPermissions = export.shellPermissions
         appTheming = export.appTheming
     }
@@ -225,6 +244,7 @@ extension SettingsFileModel {
             dwindle: dwindle,
             monitorDwindleSettings: monitorDwindleOverrides,
             monitorGapSettings: monitorGapOverrides,
+            monitorBorderSettings: monitorBorderOverrides,
             preventSleepEnabled: general.preventSleepEnabled,
             updateChecksEnabled: general.updateChecksEnabled,
             ipcEnabled: general.ipcEnabled,
@@ -237,16 +257,15 @@ extension SettingsFileModel {
             slideWorkspaceSwitches: general.slideWorkspaceSwitches ?? false,
             pausePalettePasteDuringSecureInput: general.pausePalettePasteDuringSecureInput ?? true,
             showSecureInputExplanation: general.showSecureInputExplanation ?? true,
-            language: general.language,
             launcher: launcher,
             commandPalette: commandPalette,
             clipboard: clipboard,
             quakeTerminal: quakeTerminal,
             appTheming: appTheming,
-            tabRailAppIcons: appearance.tabRailAppIcons,
             shellPermissions: shellPermissions
         )
         general.applyWorkspaceBehavior(to: &export)
+        appearance.apply(to: &export)
         return export
     }
 
@@ -314,6 +333,7 @@ extension SettingsFileModel {
         gestures.windowGestureSensitivity = gestures.windowGestureSensitivity ?? SettingsExport.Gestures
             .defaultResizeSensitivity
         gestures.dwindleGroupDragAcrossDisplays = gestures.dwindleGroupDragAcrossDisplays ?? .group
+        gestures.mouseResizeModifier = gestures.mouseResizeModifier ?? .off
         return gestures
     }
 }

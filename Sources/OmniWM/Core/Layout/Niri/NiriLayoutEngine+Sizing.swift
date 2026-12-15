@@ -57,7 +57,9 @@ extension NiriLayoutEngine {
         presetIndex: Int?,
         context: NiriInteractionContext,
         state: inout ViewportState,
-        recoversSettledCoverage: Bool = true
+        recoversSettledCoverage: Bool = true,
+        rechecksObservedWidth: Bool = false,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         cancelInteractiveResize(for: column, in: context.workspaceId)
 
@@ -66,6 +68,11 @@ extension NiriLayoutEngine {
         column.isFullWidth = false
         column.savedWidth = nil
         column.hasManualSingleWindowWidthOverride = true
+        column.centreCycle = nil
+        column.widthPresetRecheck = rechecksObservedWidth ? .init(workspaceId: context.workspaceId) : nil
+        if rechecksObservedWidth {
+            widthPresetRecheckWorkspaces.insert(context.workspaceId)
+        }
 
         let targetPixels = column.resolvedWidthPixels(
             newWidth,
@@ -89,7 +96,8 @@ extension NiriLayoutEngine {
         if recoversSettledCoverage {
             recoverSettledCoverage(
                 context: context,
-                state: &state
+                state: &state,
+                readySharedEdgeTokens: readySharedEdgeTokens
             )
         }
     }
@@ -225,7 +233,8 @@ extension NiriLayoutEngine {
         _ column: NiriContainer,
         forwards: Bool,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         assertSanctionedMutation()
         guard !presetContainerPrimarySpans.isEmpty else { return }
@@ -265,7 +274,9 @@ extension NiriLayoutEngine {
             width: newWidth,
             presetIndex: nextIdx,
             context: context,
-            state: &state
+            state: &state,
+            rechecksObservedWidth: true,
+            readySharedEdgeTokens: readySharedEdgeTokens
         )
     }
 
@@ -274,13 +285,18 @@ extension NiriLayoutEngine {
         to span: ProportionalSize,
         presetIndex: Int?,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        rechecksObservedWidth: Bool = false,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         assertSanctionedMutation()
         beginManualPrimarySpanResize(column, in: context.workspaceId, orientation: context.orientation)
         switch context.orientation {
         case .horizontal:
-            applyColumnWidth(column, width: span, presetIndex: presetIndex, context: context, state: &state)
+            applyColumnWidth(
+                column, width: span, presetIndex: presetIndex, context: context, state: &state,
+                rechecksObservedWidth: rechecksObservedWidth, readySharedEdgeTokens: readySharedEdgeTokens
+            )
         case .vertical:
             applyContainerHeight(column, height: span, context: context, state: &state)
         }
@@ -293,47 +309,45 @@ extension NiriLayoutEngine {
         context: NiriInteractionContext
     ) -> Int {
         let presetCount = presetContainerPrimarySpans.count
+        let contentInset = tabContentInset(for: column)
+        func resolvedWidth(_ width: ProportionalSize) -> CGFloat {
+            column.resolvedWidthPixels(
+                width,
+                availableSpan: context.workingFrame.width,
+                gaps: context.gaps,
+                contentInset: contentInset
+            )
+        }
+        let currentTile: CGFloat
+        if let singleWindowContext = singleWindowLayoutContext(in: context.workspaceId),
+           singleWindowContext.container === column,
+           !column.hasManualSingleWindowWidthOverride
+        {
+            currentTile = resolvedWidth(column.width)
+        } else {
+            currentTile = currentPixels
+        }
 
         let nextIdx: Int
-        if !column.isFullWidth, let currentIdx = column.presetWidthIdx {
-            if forwards {
-                nextIdx = (currentIdx + 1) % presetCount
-            } else {
-                nextIdx = (currentIdx - 1 + presetCount) % presetCount
-            }
+        if !column.isFullWidth, let currentIdx = column.presetWidthIdx,
+           presetContainerPrimarySpans.indices.contains(currentIdx)
+        {
+            let nextStop = (currentIdx + (forwards ? 1 : presetCount - 1)) % presetCount
+            nextIdx = firstDistinctPresetIndex(
+                startingAt: nextStop,
+                forwards: forwards,
+                for: column,
+                differingFrom: column.targetWidth ?? currentTile,
+                context: context
+            ) ?? nextStop
         } else {
-            let currentTile: CGFloat
-            if let singleWindowContext = singleWindowLayoutContext(in: context.workspaceId),
-               singleWindowContext.container === column,
-               !column.hasManualSingleWindowWidthOverride
-            {
-                currentTile = column.resolvedWidthPixels(
-                    column.width,
-                    availableSpan: context.workingFrame.width,
-                    gaps: context.gaps,
-                    contentInset: tabContentInset(for: column)
-                )
-            } else {
-                currentTile = currentPixels
-            }
-
             if forwards {
                 nextIdx = presetContainerPrimarySpans.firstIndex { preset in
-                    currentTile + 1 < column.resolvedWidthPixels(
-                        preset.asProportionalSize,
-                        availableSpan: context.workingFrame.width,
-                        gaps: context.gaps,
-                        contentInset: tabContentInset(for: column)
-                    )
+                    currentTile + 1 < resolvedWidth(preset.asProportionalSize)
                 } ?? 0
             } else {
                 let matchingIndex = presetContainerPrimarySpans.lastIndex { preset in
-                    column.resolvedWidthPixels(
-                        preset.asProportionalSize,
-                        availableSpan: context.workingFrame.width,
-                        gaps: context.gaps,
-                        contentInset: tabContentInset(for: column)
-                    ) + 1 < currentTile
+                    resolvedWidth(preset.asProportionalSize) + 1 < currentTile
                 }
                 nextIdx = matchingIndex ?? (presetCount - 1)
             }
@@ -345,7 +359,8 @@ extension NiriLayoutEngine {
         _ column: NiriContainer,
         change: NiriSizeChange,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         assertSanctionedMutation()
         beginManualPrimarySpanResize(column, in: context.workspaceId, orientation: context.orientation)
@@ -381,7 +396,10 @@ extension NiriLayoutEngine {
             gaps: context.gaps
         )
         if horizontal {
-            applyColumnWidth(column, width: newSpan, presetIndex: nil, context: context, state: &state)
+            applyColumnWidth(
+                column, width: newSpan, presetIndex: nil, context: context, state: &state,
+                readySharedEdgeTokens: readySharedEdgeTokens
+            )
         } else {
             applyContainerHeight(column, height: newSpan, context: context, state: &state)
         }
@@ -391,7 +409,8 @@ extension NiriLayoutEngine {
         _ column: NiriContainer,
         context: NiriInteractionContext,
         state: inout ViewportState,
-        restoresViewport: Bool = true
+        restoresViewport: Bool = true,
+        readySharedEdgeTokens: borrowing Set<WindowToken>? = nil
     ) {
         assertSanctionedMutation()
         beginManualPrimarySpanResize(column, in: context.workspaceId, orientation: context.orientation)
@@ -434,7 +453,8 @@ extension NiriLayoutEngine {
         ensureContainerSelectionVisible(column, context: context, state: &state)
         recoverSettledCoverage(
             context: context,
-            state: &state
+            state: &state,
+            readySharedEdgeTokens: readySharedEdgeTokens
         )
     }
 }

@@ -78,7 +78,9 @@ extension MouseEventHandler {
             state.lockedGestureContext?.contactSession = snapshot.contactSession
             return
         }
-        processActiveGestureFrame(average: averageTouchPosition, timestamp: snapshot.timestamp)
+        processActiveGestureFrame(
+            average: averageTouchPosition, at: snapshot.timestamp, pendingFourth: snapshot.hasPendingFourthContact
+        )
     }
 
     private func handleGestureFingerCountMismatch(
@@ -86,6 +88,7 @@ extension MouseEventHandler {
         requiredFingers: Int,
         snapshot: GestureEventSnapshot
     ) {
+        let wasOverviewCandidate = state.lockedGestureContext?.overviewAction != nil
         if tapInputs.gesturePhase == .committed {
             let since = state.gestureFingerCountMismatchSince ?? snapshot.timestamp
             state.gestureFingerCountMismatchSince = since
@@ -101,10 +104,15 @@ extension MouseEventHandler {
                 finalizeCommittedGestureAfterTouchRelease(timestamp: snapshot.timestamp)
                 return
             }
-        } else if tapInputs.gesturePhase == .armed, activeTouchCount > requiredFingers,
-                  state.lockedGestureContext?.overviewAction == nil,
+        } else if tapInputs.gesturePhase == .armed,
+                  activeTouchCount > requiredFingers,
                   let config = trackpadGestureConfig,
-                  TrackpadGestureIntent.windowGestureMode(config, fingerCount: activeTouchCount) != nil,
+                  TrackpadGestureIntent.allowsRearm(
+                      config,
+                      from: requiredFingers,
+                      overviewAction: state.lockedGestureContext?.overviewAction,
+                      to: activeTouchCount
+                  ),
                   let average = Self.averageGestureTouchPosition(
                       requiredFingers: activeTouchCount,
                       touches: snapshot.touches
@@ -119,9 +127,8 @@ extension MouseEventHandler {
                 timestamp: snapshot.timestamp
             )
             state.lockedGestureContext?.contactSession = snapshot.contactSession
-            return
+            guard tapInputs.gesturePhase == .idle else { return }
         }
-        let wasOverviewCandidate = state.lockedGestureContext?.overviewAction != nil
         if tapInputs.gesturePhase == .armed {
             TrackpadScrollTrace.record(.termination(
                 reason: "uncommitted-finger-count", required: requiredFingers, fingers: activeTouchCount, held: 0
@@ -177,6 +184,10 @@ extension MouseEventHandler {
         timestamp: TimeInterval
     ) {
         guard let context = resolveGestureArmContext(at: location, fingerCount: activeTouchCount) else {
+            if state.droppedGestureContext != nil {
+                state.droppedGestureContext = nil
+                return
+            }
             if let config = trackpadGestureConfig,
                TrackpadGestureIntent.windowGestureMode(config, fingerCount: activeTouchCount) != nil
             {
@@ -184,6 +195,7 @@ extension MouseEventHandler {
             }
             return
         }
+        if state.droppedGestureContext != nil { state.suppressGestureStartUntilAllTouchesLift = false }
         MouseTrace.record("gesture: armed \(activeTouchCount) fingers at \(TraceFormat.point(location))")
         controller?.noteUserAction()
         state.lockedGestureContext = context
@@ -255,11 +267,14 @@ extension MouseEventHandler {
             workspaceAxis: workspaceAxis,
             overviewAction: fingerCount == config.overviewFingerCount ? config.overviewAction : nil,
             windowGestureTarget: target,
+            waitsForFourthContact: target != nil && fingerCount == 3 && TrackpadGestureIntent.hasCandidateMode(
+                config, fingerCount: 4, columnContextAvailable: supportsColumnScroll, windowContextAvailable: true
+            ),
             startLocation: location
         )
     }
 
-    private func processActiveGestureFrame(average: CGPoint, timestamp: TimeInterval) {
+    private func processActiveGestureFrame(average: CGPoint, at timestamp: TimeInterval, pendingFourth: Bool) {
         guard let controller else { return }
         guard let lockedContext = state.lockedGestureContext else {
             assertionFailure("Active gesture missing locked context")
@@ -292,7 +307,9 @@ extension MouseEventHandler {
             let distanceSquared = metrics.cumulativeX * metrics.cumulativeX
                 + metrics.cumulativeY * metrics.cumulativeY
             let threshold = TrackpadGestureIntent.recognitionThreshold
-            guard distanceSquared >= threshold * threshold else {
+            guard distanceSquared >= threshold * threshold,
+                  !pendingFourth || !lockedContext.waitsForFourthContact
+            else {
                 rememberGestureSample(average, at: timestamp)
                 return
             }

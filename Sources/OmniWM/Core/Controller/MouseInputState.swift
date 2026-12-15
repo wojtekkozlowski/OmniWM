@@ -16,6 +16,18 @@ struct MouseInputState {
         }
     }
 
+    struct ModifierMouseResize {
+        let token: WindowToken
+        let workspaceId: WorkspaceDescriptor.ID
+        let monitorId: Monitor.ID
+        let monitorRevision: UInt64
+        let layout: ActiveLayoutKind
+        var appliedLocation: CGPoint
+        var pendingLocation: CGPoint?
+        var hasDisplayLink = false
+        var didChange = false
+    }
+
     struct LockedGestureContext {
         let workspaceId: WorkspaceDescriptor.ID
         let monitorId: Monitor.ID
@@ -25,6 +37,7 @@ struct MouseInputState {
         let workspaceAxis: WorkspaceSwipeAxis?
         let overviewAction: OverviewGestureAction?
         let windowGestureTarget: WindowToken?
+        var waitsForFourthContact = false
         let startLocation: CGPoint
         var contactSession: MultitouchContactSession?
     }
@@ -63,6 +76,7 @@ struct MouseInputState {
         var adoptionStartFrame: CGRect?
         var pendingWriteStartFrame: CGRect?
         var lateResize = false
+        var pressFrame: CGRect?
         var liveStartFrame: CGRect?
         var dwindleResizeWorkspaceId: WorkspaceDescriptor.ID?
         var liveDrag = false
@@ -179,6 +193,7 @@ struct MouseInputState {
 
     var parkingEdgePressButton: MouseEventHandler.MouseButton?
     var resizeLayout: LayoutType?
+    var modifierMouseResize: ModifierMouseResize?
     var moveLayout: LayoutType?
     var awaitsNativeTitleBarDragTarget = false
     var nativeTitleBarDragPressTimestamp: CGEventTimestamp?
@@ -212,7 +227,11 @@ struct MouseInputState {
     var workspaceSwipeFired = false
     var workspaceSwipeSensitivity: CGFloat = 1
     let workspaceSwipeTracker = SwipeTracker()
-    var suppressGestureStartUntilAllTouchesLift = false
+    var suppressGestureStartUntilAllTouchesLift = false {
+        didSet { droppedGestureContext = nil }
+    }
+
+    var droppedGestureContext: LockedGestureContext?
     var contactSessions = MultitouchContactSessions()
     var consumedTrackpadSessions: [UInt64: MultitouchContactSession] = [:]
     var horizontalWheelTracker = NiriScrollTracker(tick: niriWheelScrollTickAmount)

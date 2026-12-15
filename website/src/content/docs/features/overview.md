@@ -11,7 +11,7 @@ Turn Overview off in Settings. Its shortcut, mouse button, gesture, and commands
 
 ## Finding and focusing windows
 
-**Unreleased — available when building from `main`.** Change the display, selection and close-window shortcuts in **Settings > Keyboard Shortcuts > Overview**. The keys below are the defaults. If a local shortcut shares the Overview toggle’s chord, the toggle takes precedence. Settings shows which binding wins.
+Change the display, selection and close-window shortcuts in **Settings > Keyboard Shortcuts > Overview**. The keys below are the defaults. If a local shortcut shares the Overview toggle’s chord, the toggle takes precedence. Settings shows which binding wins.
 
 - Type to filter by window title or app name, including inactive members of Niri tabbed columns and Dwindle groups; `Backspace` deletes search text.
 - Grouped windows share one preview card. Use its arrows or click the position indicator to choose a window by title. Small Dwindle cards use a compact count picker. Browsing changes the preview; the chosen window becomes active when you dismiss Overview to it.
@@ -30,6 +30,7 @@ Turn Overview off in Settings. Its shortcut, mouse button, gesture, and commands
 - Drag a thumbnail onto a workspace, an exact window position, or a Niri column gap; no modifier is needed, and layouts without an exact placement equivalent fall back to moving the window to the destination workspace.
 - Your assigned structural move, reorder, consume/expel, and workspace-transfer [shortcuts](/guides/keyboard-shortcuts/) operate on the selected thumbnail while Overview is open. In Niri workspaces you can reorder windows and columns, consume or expel windows, move windows into or out of columns, move windows across workspaces and monitors, and move whole columns between Niri workspaces. In Dwindle workspaces, Overview supports moving windows across workspaces and closing them.
 - A successful move keeps the moved window selected and activates its destination workspace and monitor behind Overview.
+- Reordering a background Niri column in Overview preserves the workspace's scroll position where the strip allows it.
 
 :::note
 Thumbnails require the optional Screen Recording permission. Without it, Overview still works — the cards simply render without window pictures.

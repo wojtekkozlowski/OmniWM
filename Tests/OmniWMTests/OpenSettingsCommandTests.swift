@@ -20,11 +20,11 @@ final class OpenSettingsCommandTests: XCTestCase {
         let spec = try XCTUnwrap(ActionCatalog.allSpecs().first { $0.command == .openSettings })
         XCTAssertEqual(spec.ipcCommandName, .openSettings)
         XCTAssertEqual(spec.layoutCompatibility, .shared)
+        XCTAssertEqual(spec.defaultBinding, .unassigned)
+        XCTAssertEqual(HotkeyBindingRegistry.defaultBinding(for: spec.id)?.binding, .unassigned)
         let hyperComma = KeyBinding(keyCode: UInt32(kVK_ANSI_Comma), modifiers: HyperKeyModifiers.default.carbonMask)
-        XCTAssertEqual(spec.defaultBinding, hyperComma)
-        for other in ActionCatalog.defaultHotkeyBindings() where other.id != spec.id {
-            XCTAssertFalse(other.binding.conflicts(with: .chord(hyperComma)), other.id)
-        }
+        let savedBindings = try HotkeyBindingRegistry.resolve([.init(id: spec.id, binding: hyperComma)])
+        XCTAssertEqual(savedBindings.first { $0.id == spec.id }?.binding, .chord(hyperComma))
         let evaluation = try await ConfigScriptLoader().evaluate(
             Data("omniwm.keymap.set('Hyper+Comma', omniwm.cmd.openSettings())".utf8),
             hyperMask: HyperKeyModifiers.default.carbonMask

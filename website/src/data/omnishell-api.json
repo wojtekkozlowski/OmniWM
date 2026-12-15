@@ -540,6 +540,40 @@
       ]
     },
     {
+      "name": "StatusItem",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-statusitem",
+      "declaration": "export type StatusItem = {\n    id: string,\n    bundle: string,\n    ordinal: number,\n    name: string,\n    identifier: string,\n    title: string,\n    detail: string,\n    image: string?,\n    w: number,\n    h: number,\n    running: boolean,\n}",
+      "fields": [
+        "id",
+        "bundle",
+        "ordinal",
+        "name",
+        "identifier",
+        "title",
+        "detail",
+        "image",
+        "w",
+        "h",
+        "running"
+      ],
+      "related": []
+    },
+    {
+      "name": "StatusItems",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-statusitems",
+      "declaration": "export type StatusItems = {\n    items: { StatusItem },\n}",
+      "fields": [
+        "items"
+      ],
+      "related": [
+        "StatusItem"
+      ]
+    },
+    {
       "name": "CommandPaletteBadge",
       "kind": "type",
       "topic": "context-data",
@@ -1195,6 +1229,103 @@
       "related": []
     },
     {
+      "name": "CPUDetail",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-cpudetail",
+      "declaration": "export type CPUDetail = {\n    cores: { number },\n    user: number,\n    system: number,\n    idle: number,\n    load: { number },\n}",
+      "fields": [
+        "cores",
+        "user",
+        "system",
+        "idle",
+        "load"
+      ],
+      "related": []
+    },
+    {
+      "name": "MemoryDetail",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-memorydetail",
+      "declaration": "export type MemoryDetail = {\n    total: number,\n    usedPercent: number,\n    free: number,\n    active: number,\n    inactive: number,\n    wired: number,\n    compressed: number,\n    app: number,\n    cache: number,\n    pageIns: number,\n    pageOuts: number,\n    swap: { used: number, total: number }?,\n    pressure: number?,\n}",
+      "fields": [
+        "total",
+        "usedPercent",
+        "free",
+        "active",
+        "inactive",
+        "wired",
+        "compressed",
+        "app",
+        "cache",
+        "pageIns",
+        "pageOuts",
+        "swap",
+        "pressure"
+      ],
+      "related": []
+    },
+    {
+      "name": "DiskDevice",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-diskdevice",
+      "declaration": "export type DiskDevice = {\n    name: string,\n    internal: boolean,\n    read: number,\n    write: number,\n    readTotal: number,\n    writeTotal: number,\n}",
+      "fields": [
+        "name",
+        "internal",
+        "read",
+        "write",
+        "readTotal",
+        "writeTotal"
+      ],
+      "related": []
+    },
+    {
+      "name": "DiskActivity",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-diskactivity",
+      "declaration": "export type DiskActivity = {\n    read: number,\n    write: number,\n    devices: { DiskDevice },\n}",
+      "fields": [
+        "read",
+        "write",
+        "devices"
+      ],
+      "related": [
+        "DiskDevice"
+      ]
+    },
+    {
+      "name": "Fan",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-fan",
+      "declaration": "export type Fan = {\n    rpm: number?,\n    min: number?,\n    max: number?,\n}",
+      "fields": [
+        "rpm",
+        "min",
+        "max"
+      ],
+      "related": []
+    },
+    {
+      "name": "Sensors",
+      "kind": "type",
+      "topic": "context-data",
+      "anchor": "api-sensors",
+      "declaration": "export type Sensors = {\n    fans: { Fan },\n    system: number?,\n    adapter: number?,\n}",
+      "fields": [
+        "fans",
+        "system",
+        "adapter"
+      ],
+      "related": [
+        "Fan"
+      ]
+    },
+    {
       "name": "InputSourceEntry",
       "kind": "type",
       "topic": "context-data",
@@ -1368,7 +1499,7 @@
       "kind": "type",
       "topic": "context-data",
       "anchor": "api-data",
-      "declaration": "export type Data = {\n    clock: string,\n    date: string,\n    seconds: number,\n    cpu: number?,\n    memory: number,\n    battery: number?,\n    charging: boolean,\n    gpu: number?,\n    disk: number?,\n    network: { down: number, up: number }?,\n    volume: number?,\n    muted: boolean?,\n    vars: { [string]: string },\n    weather: Weather?,\n    workspace: string,\n    app: string,\n    bundle: string,\n    title: string,\n    workspaces: { Workspace },\n    bar: Bar,\n    settings: { [string]: any }?,\n    hiddenBar: HiddenBar,\n    system: System?,\n    outputs: { AudioOutput }?,\n    audioApps: AudioApps?,\n    media: Media?,\n    calendar: Calendar?,\n    power: Power?,\n    inputSource: InputSource?,\n    privacy: { microphone: boolean, camera: boolean }?,\n    wifi: WiFi?,\n    bluetooth: Bluetooth?,\n    user: { name: string, account: string, avatar: string? }?,\n    thermal: { cpu: number?, gpu: number?, gpuName: string? }?,\n    networkHistory: { down: { number }, up: { number }, received: number, sent: number }?,\n    appearance: (\"light\" | \"dark\")?,\n    lyrics: Lyrics?,\n    spectrum: { access: \"unknown\" | \"granted\" | \"denied\", bars: { number }, bpm: number? }?,\n    tempo: number?,\n    island: Island?,\n    components: { ComponentInfo }?,\n    catalog: { ComponentCatalogEntry }?,\n    settingsSchema: { [string]: ComponentOption }?,\n    reminders: Reminders?,\n    badges: { [string]: string },\n    menuApp: { pid: number, name: string, bundle: string }?,\n    notifications: Notifications?,\n    awake: Awake?,\n    microphone: Microphone?,\n    brightness: Brightness?,\n    connection: Connection?,\n    commandPalette: CommandPalette?,\n    nightShift: NightShift?,\n    wifiNetworks: WiFiNetworks?,\n    barWindowLayout: boolean?,\n    visibleContainers: number?,\n}",
+      "declaration": "export type Data = {\n    clock: string,\n    date: string,\n    seconds: number,\n    cpu: number?,\n    memory: number,\n    battery: number?,\n    charging: boolean,\n    gpu: number?,\n    disk: number?,\n    network: { down: number, up: number }?,\n    volume: number?,\n    muted: boolean?,\n    vars: { [string]: string },\n    weather: Weather?,\n    workspace: string,\n    app: string,\n    bundle: string,\n    title: string,\n    workspaces: { Workspace },\n    bar: Bar,\n    settings: { [string]: any }?,\n    hiddenBar: HiddenBar,\n    system: System?,\n    outputs: { AudioOutput }?,\n    audioApps: AudioApps?,\n    media: Media?,\n    calendar: Calendar?,\n    power: Power?,\n    inputSource: InputSource?,\n    privacy: { microphone: boolean, camera: boolean }?,\n    wifi: WiFi?,\n    bluetooth: Bluetooth?,\n    user: { name: string, account: string, avatar: string? }?,\n    thermal: { cpu: number?, gpu: number?, gpuName: string? }?,\n    networkHistory: { down: { number }, up: { number }, received: number, sent: number }?,\n    appearance: (\"light\" | \"dark\")?,\n    lyrics: Lyrics?,\n    spectrum: { access: \"unknown\" | \"granted\" | \"denied\", bars: { number }, bpm: number? }?,\n    tempo: number?,\n    island: Island?,\n    components: { ComponentInfo }?,\n    catalog: { ComponentCatalogEntry }?,\n    settingsSchema: { [string]: ComponentOption }?,\n    reminders: Reminders?,\n    badges: { [string]: string },\n    menuApp: { pid: number, name: string, bundle: string }?,\n    notifications: Notifications?,\n    awake: Awake?,\n    microphone: Microphone?,\n    brightness: Brightness?,\n    connection: Connection?,\n    commandPalette: CommandPalette?,\n    nightShift: NightShift?,\n    wifiNetworks: WiFiNetworks?,\n    barWindowLayout: boolean?,\n    visibleContainers: number?,\n    cpuDetail: CPUDetail?,\n    memoryDetail: MemoryDetail?,\n    diskActivity: DiskActivity?,\n    sensors: Sensors?,\n    statusItems: StatusItems,\n}",
       "fields": [
         "clock",
         "date",
@@ -1425,7 +1556,12 @@
         "nightShift",
         "wifiNetworks",
         "barWindowLayout",
-        "visibleContainers"
+        "visibleContainers",
+        "cpuDetail",
+        "memoryDetail",
+        "diskActivity",
+        "sensors",
+        "statusItems"
       ],
       "related": [
         "Weather",
@@ -1454,7 +1590,12 @@
         "Connection",
         "CommandPalette",
         "NightShift",
-        "WiFiNetworks"
+        "WiFiNetworks",
+        "CPUDetail",
+        "MemoryDetail",
+        "DiskActivity",
+        "Sensors",
+        "StatusItems"
       ]
     },
     {
@@ -1866,7 +2007,7 @@
       "kind": "type",
       "topic": "layout-styling",
       "anchor": "api-props",
-      "declaration": "export type Props = {\n    cursor: (\"grab\" | \"pointer\")?,\n    decorative: boolean?,\n    manipulationCommit: string?,\n    manipulationFollow: { response: number, bounce: number? }?,\n    effect: { source: string, values: { number }?, fps: number?, bleed: number? }?,\n    accepts: { ResourceKind }?,\n    onDrop: ((ctx: Context, event: DropEvent) -> ())?,\n    onDropHover: ((ctx: Context, event: DropHoverEvent) -> ())?,\n    dragItems: { Resource }?,\n    onDragOut: ((ctx: Context, event: DragOutEvent) -> ())?,\n    appear: Presence?,\n    exit: Presence?,\n    reveal: Reveal?,\n    morph: Morph?,\n    key: string?,\n    rotate: number?,\n    loop: { dx: { number }?, dy: { number }?, rotate: { number }?, paused: boolean? }?,\n    trail: boolean?,\n    w: number?,\n    h: number?,\n    grow: number?,\n    gap: number?,\n    pad: number?,\n    center: boolean?,\n    fill: Color?,\n    material: Material?,\n    blurRadius: number?,\n    saturation: number?,\n    bridge: boolean?,\n    attach: boolean?,\n    open: number?,\n    close: number?,\n    enter: Enter?,\n    mask: boolean?,\n    border: Color?,\n    borderWidth: number?,\n    radius: number?,\n    opacity: number?,\n    hover: Color?,\n    hoverScale: number?,\n    hoverOpacity: number?,\n    help: string?,\n    animate: Animate?,\n    hoverAnimate: (Motion | number)?,\n    hoverMaterial: Material?,\n    onClick: Click?,\n    onRightClick: Click?,\n    onScroll: Click?,\n    onPress: InputHandler?,\n    pressScale: number?,\n    pressOpacity: number?,\n    pressFill: Color?,\n    pressAnimate: Animate?,\n    onHover: (InputHandler | string)?,\n    hoverDelay: number?,\n    hoverGrace: number?,\n    gesture: Gesture?,\n    onGesture: InputHandler?,\n    gestureEvents: (\"boundary\" | \"all\")?,\n    scrollMomentum: (\"consume\" | \"deliver\")?,\n    focusable: boolean?,\n    focusRing: boolean?,\n    keys: { string }?,\n    onKey: InputHandler?,\n    onOutsidePress: InputHandler?,\n    popout: boolean?,\n    align: Align?,\n    dx: number?,\n    dy: number?,\n    scale: number?,\n    shadow: Color?,\n    shadowRadius: number?,\n    shadowOffset: { x: number, y: number }?,\n    pulse: Pulse?,\n    target: string?,\n    menu: boolean?,\n    preview: boolean?,\n    drag: boolean?,\n    drop: boolean?,\n    scroll: boolean?,\n    marquee: boolean?,\n    maxWidth: number?,\n    [number]: Element,\n}",
+      "declaration": "export type Props = {\n    read cursor: (\"grab\" | \"pointer\")?,\n    read decorative: boolean?,\n    read manipulationCommit: string?,\n    read manipulationFollow: { response: number, bounce: number? }?,\n    read effect: { source: string, values: { number }?, fps: number?, bleed: number? }?,\n    read accepts: { ResourceKind }?,\n    read onDrop: ((ctx: Context, event: DropEvent) -> ())?,\n    read onDropHover: ((ctx: Context, event: DropHoverEvent) -> ())?,\n    read dragItems: { Resource }?,\n    read onDragOut: ((ctx: Context, event: DragOutEvent) -> ())?,\n    read appear: Presence?,\n    read exit: Presence?,\n    read reveal: Reveal?,\n    read morph: Morph?,\n    read key: string?,\n    read rotate: number?,\n    read loop: { dx: { number }?, dy: { number }?, rotate: { number }?, paused: boolean? }?,\n    read trail: boolean?,\n    read w: number?,\n    read h: number?,\n    read grow: number?,\n    read gap: number?,\n    read pad: number?,\n    read center: boolean?,\n    read fill: Color?,\n    read material: Material?,\n    read blurRadius: number?,\n    read saturation: number?,\n    read bridge: boolean?,\n    read attach: boolean?,\n    read open: number?,\n    read close: number?,\n    read enter: Enter?,\n    read mask: boolean?,\n    read border: Color?,\n    read borderWidth: number?,\n    read radius: number?,\n    read opacity: number?,\n    read hover: Color?,\n    read hoverScale: number?,\n    read hoverOpacity: number?,\n    read help: string?,\n    read animate: Animate?,\n    read hoverAnimate: (Motion | number)?,\n    read hoverMaterial: Material?,\n    read onClick: Click?,\n    read onRightClick: Click?,\n    read onScroll: Click?,\n    read onPress: InputHandler?,\n    read pressScale: number?,\n    read pressOpacity: number?,\n    read pressFill: Color?,\n    read pressAnimate: Animate?,\n    read onHover: (InputHandler | string)?,\n    read hoverDelay: number?,\n    read hoverGrace: number?,\n    read gesture: Gesture?,\n    read onGesture: InputHandler?,\n    read gestureEvents: (\"boundary\" | \"all\")?,\n    read scrollMomentum: (\"consume\" | \"deliver\")?,\n    read focusable: boolean?,\n    read focusRing: boolean?,\n    read keys: { string }?,\n    read onKey: InputHandler?,\n    read onOutsidePress: InputHandler?,\n    read popout: boolean?,\n    read align: Align?,\n    read dx: number?,\n    read dy: number?,\n    read scale: number?,\n    read shadow: Color?,\n    read shadowRadius: number?,\n    read shadowOffset: { x: number, y: number }?,\n    read pulse: Pulse?,\n    read target: string?,\n    read menu: boolean?,\n    read preview: boolean?,\n    read drag: boolean?,\n    read drop: boolean?,\n    read scroll: boolean?,\n    read marquee: boolean?,\n    read maxWidth: number?,\n    [number]: Element,\n}",
       "fields": [
         "cursor",
         "decorative",
@@ -1979,7 +2120,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-textprops",
-      "declaration": "export type TextProps = Props & {\n    text: string,\n    style: TextStyle?,\n    font: Font?,\n    filled: boolean?,\n    size: number?,\n    weight: Weight?,\n    lines: number?,\n    color: Color?,\n    reserve: string?,\n}",
+      "declaration": "export type TextProps = Props & {\n    read text: string,\n    read style: TextStyle?,\n    read font: Font?,\n    read filled: boolean?,\n    read size: number?,\n    read weight: Weight?,\n    read lines: number?,\n    read color: Color?,\n    read reserve: string?,\n}",
       "fields": [
         "text",
         "style",
@@ -2004,7 +2145,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-textinputprops",
-      "declaration": "export type TextInputProps = Props & {\n    key: string,\n    text: string?,\n    placeholder: string?,\n    multiline: boolean?,\n    editable: boolean?,\n    wrap: boolean?,\n    maxLength: number?,\n    focus: boolean?,\n    style: TextStyle?,\n    font: Font?,\n    size: number?,\n    weight: Weight?,\n    color: Color?,\n    onChange: InputHandler?,\n    onCommit: InputHandler?,\n    onCancel: InputHandler?,\n    onFocus: InputHandler?,\n}",
+      "declaration": "export type TextInputProps = Props & {\n    read key: string,\n    read text: string?,\n    read placeholder: string?,\n    read multiline: boolean?,\n    read editable: boolean?,\n    read wrap: boolean?,\n    read maxLength: number?,\n    read focus: boolean?,\n    read style: TextStyle?,\n    read font: Font?,\n    read size: number?,\n    read weight: Weight?,\n    read color: Color?,\n    read onChange: InputHandler?,\n    read onCommit: InputHandler?,\n    read onCancel: InputHandler?,\n    read onFocus: InputHandler?,\n}",
       "fields": [
         "key",
         "text",
@@ -2038,7 +2179,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-symbolprops",
-      "declaration": "export type SymbolProps = Props & {\n    name: string,\n    size: number?,\n    weight: Weight?,\n    color: Color?,\n}",
+      "declaration": "export type SymbolProps = Props & {\n    read name: string,\n    read size: number?,\n    read weight: Weight?,\n    read color: Color?,\n}",
       "fields": [
         "name",
         "size",
@@ -2056,7 +2197,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-iconprops",
-      "declaration": "export type IconProps = Props & {\n    app: string?,\n    window: string?,\n    pid: number?,\n    placeholder: string?,\n    color: Color?,\n}",
+      "declaration": "export type IconProps = Props & {\n    read app: string?,\n    read window: string?,\n    read pid: number?,\n    read placeholder: string?,\n    read color: Color?,\n}",
       "fields": [
         "app",
         "window",
@@ -2074,7 +2215,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-imageprops",
-      "declaration": "export type ImageProps = Props & {\n    image: string | Resource,\n    thumbnail: number?,\n    playing: boolean?,\n    speed: number?,\n}",
+      "declaration": "export type ImageProps = Props & {\n    read image: string | Resource,\n    read thumbnail: number?,\n    read playing: boolean?,\n    read speed: number?,\n}",
       "fields": [
         "image",
         "thumbnail",
@@ -2091,7 +2232,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-progressprops",
-      "declaration": "export type ProgressProps = Props & {\n    value: number,\n    color: Color?,\n}",
+      "declaration": "export type ProgressProps = Props & {\n    read value: number,\n    read color: Color?,\n}",
       "fields": [
         "value",
         "color"
@@ -2106,7 +2247,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-sliderprops",
-      "declaration": "export type SliderProps = Props & {\n    value: number,\n    color: Color?,\n    onChange: Click?,\n}",
+      "declaration": "export type SliderProps = Props & {\n    read value: number,\n    read color: Color?,\n    read onChange: Click?,\n}",
       "fields": [
         "value",
         "color",
@@ -2123,7 +2264,7 @@
       "kind": "type",
       "topic": "ui-elements",
       "anchor": "api-pathprops",
-      "declaration": "export type PathProps = Props & {\n    d: string,\n    viewBox: { number }?,\n    evenOdd: boolean?,\n}",
+      "declaration": "export type PathProps = Props & {\n    read d: string,\n    read viewBox: { number }?,\n    read evenOdd: boolean?,\n}",
       "fields": [
         "d",
         "viewBox",
@@ -2138,7 +2279,7 @@
       "kind": "type",
       "topic": "effects-shaders",
       "anchor": "api-shaderprops",
-      "declaration": "export type ShaderProps = Props & {\n    source: string,\n    texture: string?,\n    values: { number }?,\n    fps: number?,\n    audio: boolean?,\n}",
+      "declaration": "export type ShaderProps = Props & {\n    read source: string,\n    read texture: string?,\n    read values: { number }?,\n    read fps: number?,\n    read audio: boolean?,\n}",
       "fields": [
         "source",
         "texture",
@@ -2240,7 +2381,7 @@
       "kind": "type",
       "topic": "components-configuration",
       "anchor": "api-componentprops",
-      "declaration": "export type ComponentProps = Props & {\n    id: string,\n    view: string,\n    props: any?,\n}",
+      "declaration": "export type ComponentProps = Props & {\n    read id: string,\n    read view: string,\n    read props: any?,\n}",
       "fields": [
         "id",
         "view",
@@ -2362,6 +2503,24 @@
       "related": []
     },
     {
+      "name": "interval",
+      "kind": "global",
+      "topic": "context-data",
+      "anchor": "api-interval",
+      "declaration": "declare interval: number",
+      "fields": [],
+      "related": []
+    },
+    {
+      "name": "spanIslands",
+      "kind": "global",
+      "topic": "context-data",
+      "anchor": "api-spanislands",
+      "declaration": "declare spanIslands: boolean",
+      "fields": [],
+      "related": []
+    },
+    {
       "name": "json",
       "kind": "namespace",
       "topic": "services",
@@ -2402,7 +2561,7 @@
       "kind": "namespace",
       "topic": "services",
       "anchor": "api-omniwm",
-      "declaration": "declare omniwm: {\n    windows: {\n        open: (id: string, callback: WindowCallback?) -> (ServiceHandle?, string?),\n        close: (id: string, callback: WindowCallback?) -> (ServiceHandle?, string?),\n    },\n    resources: {\n        convert: (resources: { Resource }, format: \"png\" | \"jpeg\" | \"tiff\", callback: (update: ImageConversionUpdate) -> ()) -> (ServiceHandle?, string?),\n        persist: (resource: Resource, callback: ((result: { ok: boolean, token: string?, error: string? }) -> ())?) -> (string?, string?),\n        restore: (token: string) -> (Resource?, string?),\n    },\n    pick: (options: { files: boolean, multiple: boolean? }, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n    open: (resource: string | Resource, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n    reveal: (resource: Resource, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n    quicklook: ((resources: { Resource }, index: number?, callback: DesktopCallback?) -> (ServiceHandle?, string?))\n        & ((resources: { Resource }, callback: DesktopCallback) -> (ServiceHandle?, string?)),\n    share: ((resources: { Resource }, anchor: string, service: \"airdrop\"?, callback: DesktopCallback?) -> (ServiceHandle?, string?))\n        & ((resources: { Resource }, anchor: string, callback: DesktopCallback) -> (ServiceHandle?, string?)),\n    clipboard: {\n        copy: (content: string | Resource, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n        read: (callback: DesktopCallback) -> (ServiceHandle?, string?),\n    },\n    provider: {\n        send: (name: string, args: any, options: { files: { Resource }? }?, callback: ((result: ProviderResult) -> ())?) -> (ServiceHandle?, string?),\n    },\n    http: (request: HTTPRequest, callback: (result: HTTPResult) -> ()) -> (ServiceHandle?, string?),\n    after: (seconds: number, callback: () -> ()) -> (ServiceHandle?, string?),\n    store: {\n        get: (key: string) -> any,\n        set: (key: string, value: any) -> (boolean?, string?),\n        status: StoreStatus,\n    },\n    asset: (path: string) -> Asset,\n    components: {\n        activity: (id: string) -> ComponentActivity?,\n        add: (widget: string, options: { [string]: ComponentValue }?, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        remove: (id: string, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        move: (id: string, index: number, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        enable: (id: string, enabled: boolean, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        set: (id: string, key: string, value: ComponentValue, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n    },\n    config: {\n        set: (key: string, value: ComponentValue, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n    },\n    invokeFlexCommand: (name: string) -> (),\n    run: (command: string) -> (),\n    log: (...any) -> (),\n    l10n: (key: string, ...any) -> string,\n}",
+      "declaration": "declare omniwm: {\n    windows: {\n        open: (id: string, callback: WindowCallback?) -> (ServiceHandle?, string?),\n        close: (id: string, callback: WindowCallback?) -> (ServiceHandle?, string?),\n    },\n    resources: {\n        convert: (resources: { Resource }, format: \"png\" | \"jpeg\" | \"tiff\", callback: (update: ImageConversionUpdate) -> ()) -> (ServiceHandle?, string?),\n        persist: (resource: Resource, callback: ((result: { ok: boolean, token: string?, error: string? }) -> ())?) -> (string?, string?),\n        restore: (token: string) -> (Resource?, string?),\n    },\n    pick: (options: { files: boolean, multiple: boolean? }, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n    open: (resource: string | Resource, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n    reveal: (resource: Resource, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n    quicklook: ((resources: { Resource }, index: number?, callback: DesktopCallback?) -> (ServiceHandle?, string?))\n        & ((resources: { Resource }, callback: DesktopCallback) -> (ServiceHandle?, string?)),\n    share: ((resources: { Resource }, anchor: string, service: \"airdrop\"?, callback: DesktopCallback?) -> (ServiceHandle?, string?))\n        & ((resources: { Resource }, anchor: string, callback: DesktopCallback) -> (ServiceHandle?, string?)),\n    clipboard: {\n        copy: (content: string | Resource, callback: DesktopCallback?) -> (ServiceHandle?, string?),\n        read: (callback: DesktopCallback) -> (ServiceHandle?, string?),\n    },\n    provider: {\n        send: (name: string, args: any, options: { files: { Resource }? }?, callback: ((result: ProviderResult) -> ())?) -> (ServiceHandle?, string?),\n    },\n    http: (request: HTTPRequest, callback: (result: HTTPResult) -> ()) -> (ServiceHandle?, string?),\n    after: (seconds: number, callback: () -> ()) -> (ServiceHandle?, string?),\n    store: {\n        get: (key: string) -> any,\n        set: (key: string, value: any) -> (boolean?, string?),\n        status: StoreStatus,\n    },\n    asset: (path: string) -> Asset,\n    components: {\n        activity: (id: string) -> ComponentActivity?,\n        add: (widget: string, options: { [string]: ComponentValue }?, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        remove: (id: string, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        move: (id: string, index: number, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        enable: (id: string, enabled: boolean, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n        set: (id: string, key: string, value: ComponentValue, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n    },\n    config: {\n        set: (key: string, value: ComponentValue, callback: ConfigCallback?) -> (ServiceHandle?, string?),\n    },\n    invokeFlexCommand: (name: string) -> (),\n    run: (command: string) -> (),\n    log: (...any) -> (),\n}",
       "fields": [],
       "related": [
         "WindowCallback",
@@ -2848,20 +3007,11 @@
       "related": []
     },
     {
-      "name": "omniwm.l10n",
-      "kind": "member",
-      "topic": "context-data",
-      "anchor": "api-omniwm-l10n",
-      "declaration": "    l10n: (key: string, ...any) -> string,",
-      "fields": [],
-      "related": []
-    },
-    {
       "name": "ui",
       "kind": "namespace",
       "topic": "ui-elements",
       "anchor": "api-ui",
-      "declaration": "declare ui: {\n    component: (props: ComponentProps) -> Element,\n    row: (props: Props) -> Element,\n    column: (props: Props) -> Element,\n    stack: (props: Props) -> Element,\n    box: (props: Props) -> Element,\n    text: (props: TextProps) -> Element,\n    input: (props: TextInputProps) -> Element,\n    symbol: (props: SymbolProps) -> Element,\n    icon: (props: IconProps) -> Element,\n    image: (props: ImageProps) -> Element,\n    progress: (props: ProgressProps) -> Element,\n    shader: (props: ShaderProps) -> Element,\n    glass: (props: GlassProps) -> Element,\n    shape: (props: ShapeProps) -> Element,\n    path: (props: PathProps) -> Element,\n    slider: (props: SliderProps) -> Element,\n    popout: (ctx: Context) -> (),\n}",
+      "declaration": "declare ui: {\n    component: (props: ComponentProps) -> Element,\n    row: (props: Props) -> Element,\n    column: (props: Props) -> Element,\n    stack: (props: Props) -> Element,\n    box: (props: Props) -> Element,\n    text: (props: TextProps) -> Element,\n    input: (props: TextInputProps) -> Element,\n    symbol: (props: SymbolProps) -> Element,\n    icon: (props: IconProps) -> Element,\n    image: (props: ImageProps) -> Element,\n    progress: (props: ProgressProps) -> Element,\n    shader: (props: ShaderProps) -> Element,\n    glass: (props: GlassProps) -> Element,\n    shape: (props: ShapeProps) -> Element,\n    path: (props: PathProps) -> Element,\n    slider: (props: SliderProps) -> Element,\n    popout: InputHandler,\n}",
       "fields": [],
       "related": [
         "ComponentProps",
@@ -2878,7 +3028,7 @@
         "ShapeProps",
         "PathProps",
         "SliderProps",
-        "Context"
+        "InputHandler"
       ]
     },
     {
@@ -3078,10 +3228,10 @@
       "kind": "member",
       "topic": "context-data",
       "anchor": "api-ui-popout",
-      "declaration": "    popout: (ctx: Context) -> (),",
+      "declaration": "    popout: InputHandler,",
       "fields": [],
       "related": [
-        "Context"
+        "InputHandler"
       ]
     }
   ]

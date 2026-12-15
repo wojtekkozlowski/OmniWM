@@ -73,8 +73,10 @@ final class ShellDefaultsTests: XCTestCase {
         try FileManager.default.removeItem(at: source.appendingPathComponent("widgets/kept"))
 
         XCTAssertEqual(sync(), [])
-        XCTAssertFalse(FileManager.default
-            .fileExists(atPath: installed.appendingPathComponent("widgets/old/init.luau").path))
+        XCTAssertFalse(
+            FileManager.default
+                .fileExists(atPath: installed.appendingPathComponent("widgets/old/init.luau").path)
+        )
         XCTAssertEqual(try read("widgets/kept/init.luau"), "mine")
     }
 
@@ -199,6 +201,41 @@ final class ShellDefaultsTests: XCTestCase {
         }
     }
 
+    func testLeftyKeepsTheOmniWMMenuLongestOnACrowdedBar() throws {
+        let shell = root.appendingPathComponent("shell", isDirectory: true)
+        XCTAssertEqual(try ShellStyleFixture.prepare(into: shell), [])
+        var problems: [String] = []
+        let config = try XCTUnwrap(ShellConfig.load(profile: "lefty", shellDirectory: shell, problems: &problems))
+        XCTAssertEqual(problems, [])
+        let menu: CGFloat = 28
+        let spacing: CGFloat = 8
+        let inset: CGFloat = 4
+        let ranks = config.priorityRanks()
+        let names = config.leading + config.center + config.trailing
+        let items = names.map { name in
+            WorkspaceBarZoneLayout.Item(
+                lane: config.lane(of: name).lane,
+                length: name == "workspaces" ? menu * 10 : menu,
+                priority: ranks[name] ?? .max,
+                stops: name == "workspaces" ? nil : [menu]
+            )
+        }
+        let tight = min(spacing, WorkspaceBarZoneLayout.tightSpacing)
+        let room = menu + tight + menu / 2
+        let spans = WorkspaceBarZoneLayout.spans(
+            of: items,
+            length: room + inset * 2,
+            zones: WorkspaceBarZones(notch: nil, mode: .off),
+            spacing: spacing,
+            inset: inset
+        )
+        let lengths = Dictionary(uniqueKeysWithValues: zip(names, spans.map(\.length)))
+        XCTAssertEqual(lengths["omniwm"], menu)
+        XCTAssertEqual(lengths["apple-menu"], 0)
+        XCTAssertEqual(lengths["app-menu"], 0)
+        XCTAssertEqual(lengths["workspaces"], 0)
+    }
+
     func testScratchpadIconCountComesFromTheResolvedProfileAndIsClamped() throws {
         let shell = root.appendingPathComponent("shell", isDirectory: true)
         XCTAssertEqual(try ShellStyleFixture.prepare(into: shell), [])
@@ -206,13 +243,15 @@ final class ShellDefaultsTests: XCTestCase {
         XCTAssertTrue(try ShellProfiles.select("nocturne", in: shell))
         XCTAssertEqual(ShellConfig.resolve(shellDirectory: shell).scratchpadIcons, 2)
         for (value, expected) in [("9", 6), ("-1", 0), ("4", 4), ("math.huge", 6), ("2.7", 2)] {
-            try Data(("""
-            return { profile = "nocturne",
-                profiles = { nocturne = { widgets = { scratchpads = { shownWindows = \(value) } } } },
-            }
+            try Data(
+                ("""
+                return { profile = "nocturne",
+                    profiles = { nocturne = { widgets = { scratchpads = { shownWindows = \(value) } } } },
+                }
 
-            """).utf8)
-                .write(to: shell.appendingPathComponent("shell.luau"))
+                """).utf8
+            )
+            .write(to: shell.appendingPathComponent("shell.luau"))
             XCTAssertEqual(ShellConfig.resolve(shellDirectory: shell).scratchpadIcons, expected, value)
         }
     }
@@ -284,7 +323,8 @@ final class ShellDefaultsTests: XCTestCase {
             "privacy",
             "world-clock",
             "stats",
-            "control-center"
+            "control-center",
+            "status-item"
         ]
         XCTAssertEqual(widgets, expectedWidgets.sorted())
         for widget in expectedWidgets {
@@ -373,8 +413,10 @@ final class ShellDefaultsTests: XCTestCase {
         )
         XCTAssertEqual(sync(), [])
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: installed.appendingPathComponent(path).path))
-        XCTAssertFalse(FileManager.default
-            .isExecutableFile(atPath: installed.appendingPathComponent("widgets/clock/init.luau").path))
+        XCTAssertFalse(
+            FileManager.default
+                .isExecutableFile(atPath: installed.appendingPathComponent("widgets/clock/init.luau").path)
+        )
         try write("#!/usr/bin/perl\nprint 2;\n", to: path, in: source)
         XCTAssertEqual(sync(), [])
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: installed.appendingPathComponent(path).path))
@@ -559,6 +601,23 @@ final class ShellProfileTests: XCTestCase {
         try write("return { hiddenBar = {} }\n", to: "default/shell.luau")
         try write("return { profiles = { default = { hiddenBar = { hiddenBundleIDs = {} } } } }\n", to: "shell.luau")
         XCTAssertNil(try XCTUnwrap(ShellConfig.load(shellDirectory: root)).hiddenBarOverride)
+    }
+
+    @MainActor
+    func testProfilesSetFillWidthAsAutoOrPointsAndDropInvalidValues() throws {
+        let width = 616.0
+        let cases: [(value: String, expected: WorkspaceBarFillWidth?)] = [
+            ("\(Int(width))", .points(width)),
+            ("\"auto\"", .auto),
+            ("0", nil),
+            ("\"wide\"", nil)
+        ]
+        for (value, expected) in cases {
+            try write("return { workspaceBar = { fillLeftOfNotchWidth = \(value) } }\n", to: "default/shell.luau")
+            let override = try XCTUnwrap(ShellConfig.load(shellDirectory: root)?.barOverride, value)
+            XCTAssertEqual(override.settings.fillLeftOfNotchWidth, expected, value)
+            XCTAssertEqual(override.overriddenKeys.contains("fillLeftOfNotchWidth"), expected != nil, value)
+        }
     }
 
     @MainActor

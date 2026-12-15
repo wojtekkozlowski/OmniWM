@@ -51,7 +51,8 @@ extension NiriLayoutEngine {
         _ column: NiriContainer,
         target: NiriColumnMoveTarget,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        preservingViewport: Bool = false
     ) -> Bool {
         assertSanctionedMutation()
         guard let targetIdx = durableMoveTargetIndex(for: column, target: target, context: context) else {
@@ -61,7 +62,8 @@ extension NiriLayoutEngine {
             column,
             to: targetIdx,
             context: context,
-            state: &state
+            state: &state,
+            preservingViewport: preservingViewport
         )
     }
 
@@ -89,7 +91,7 @@ extension NiriLayoutEngine {
             state.activeColumnIndex = focusedIdx
         }
         state.activatePrevColumnOnRemoval = nil
-        state.viewOffsetToRestore = nil
+        state.fullscreenViewportRestore = nil
         let currentPositions = primaryPositions(context: context, state: state)
 
         if let previousFocused = previousPositions[focused.id], let currentFocused = currentPositions[focused.id] {
@@ -162,11 +164,61 @@ extension NiriLayoutEngine {
         })
     }
 
+    func swapColumn(
+        _ column: NiriContainer,
+        withColumnAt targetIdx: Int,
+        context: NiriInteractionContext,
+        state: inout ViewportState
+    ) -> Bool {
+        assertSanctionedMutation()
+        let cols = columns(in: context.workspaceId)
+        guard let currentIdx = columnIndex(of: column, in: context.workspaceId),
+              cols.indices.contains(targetIdx), targetIdx != currentIdx
+        else { return false }
+
+        let target = cols[targetIdx]
+        let snapshot = columnReorderSnapshot(
+            column,
+            currentIdx: currentIdx,
+            columns: cols,
+            context: context,
+            state: state
+        )
+        cancelInteractiveResizeForMovedColumn(column, in: context.workspaceId)
+        cancelInteractiveResizeForMovedColumn(target, in: context.workspaceId)
+        column.swapWith(target)
+
+        if let previousGeometry = snapshot.geometry {
+            animateProjectedColumns(
+                from: previousGeometry,
+                to: projectedGeometrySnapshot(
+                    in: context.workspaceId, workingFrame: context.workingFrame,
+                    gaps: context.gaps, orientation: context.orientation
+                ),
+                in: context.workspaceId, motion: context.motion, orientation: context.orientation
+            )
+        } else {
+            animateDurableColumnSwap(
+                from: snapshot, columns: cols, swapped: (currentIdx, targetIdx), context: context, state: &state
+            )
+        }
+        ensureColumnVisible(
+            column,
+            context: context,
+            state: &state,
+            animationConfig: windowMovementAnimationConfig,
+            fromContainerIndex: currentIdx,
+            previousProjectedAnchor: snapshot.projectedAnchor
+        )
+        return true
+    }
+
     private func moveColumn(
         _ column: NiriContainer,
         to targetIdx: Int,
         context: NiriInteractionContext,
-        state: inout ViewportState
+        state: inout ViewportState,
+        preservingViewport: Bool
     ) -> Bool {
         let cols = columns(in: context.workspaceId)
         guard let currentIdx = columnIndex(of: column, in: context.workspaceId),
@@ -185,17 +237,34 @@ extension NiriLayoutEngine {
         cancelInteractiveResizeForMovedColumn(column, in: context.workspaceId)
         root.insertChild(column, at: targetIdx)
 
-        animateColumnReorder(column, from: snapshot, to: targetIdx, context: context, state: &state)
-
-        ensureColumnVisible(
-            column,
-            context: context,
-            state: &state,
-            animationConfig: windowMovementAnimationConfig,
-            fromContainerIndex: currentIdx,
-            previousProjectedAnchor: snapshot.projectedAnchor
+        let projectedGeometry = animateColumnReorder(
+            column, from: snapshot, to: targetIdx, context: context, state: &state
         )
 
+        guard preservingViewport else {
+            ensureColumnVisible(
+                column,
+                context: context,
+                state: &state,
+                animationConfig: windowMovementAnimationConfig,
+                fromContainerIndex: currentIdx,
+                previousProjectedAnchor: snapshot.projectedAnchor
+            )
+            return true
+        }
+        if let projectedGeometry {
+            if let anchor = snapshot.projectedAnchor, let destination = projectedGeometry.column(containing: column) {
+                state.rebaseOffset(by: anchor.primaryPosition - destination.primaryPosition)
+                state.activeColumnIndex = targetIdx
+                state.activatePrevColumnOnRemoval = nil
+                state.fullscreenViewportRestore = nil
+            }
+        } else {
+            state.retargetColumn(
+                to: targetIdx, columns: columns(in: context.workspaceId),
+                gap: context.gaps, orientation: context.orientation
+            )
+        }
         return true
     }
 
@@ -276,19 +345,20 @@ extension NiriLayoutEngine {
         to targetIdx: Int,
         context: NiriInteractionContext,
         state: inout ViewportState
-    ) {
-        if let previousGeometry = snapshot.geometry {
-            let currentGeometry = projectedGeometrySnapshot(
-                in: context.workspaceId, workingFrame: context.workingFrame,
-                gaps: context.gaps, orientation: context.orientation
-            )
-            animateProjectedColumns(
-                from: previousGeometry, to: currentGeometry, in: context.workspaceId,
-                motion: context.motion, orientation: context.orientation
-            )
-        } else {
+    ) -> NiriProjectedGeometrySnapshot? {
+        guard let previousGeometry = snapshot.geometry else {
             animateDurableColumnReorder(column, from: snapshot, to: targetIdx, context: context, state: &state)
+            return nil
         }
+        let currentGeometry = projectedGeometrySnapshot(
+            in: context.workspaceId, workingFrame: context.workingFrame,
+            gaps: context.gaps, orientation: context.orientation
+        )
+        animateProjectedColumns(
+            from: previousGeometry, to: currentGeometry, in: context.workspaceId,
+            motion: context.motion, orientation: context.orientation
+        )
+        return currentGeometry
     }
 
     private func animateDurableColumnReorder(
@@ -313,6 +383,36 @@ extension NiriLayoutEngine {
             .index ..< targetIdx : (targetIdx + 1) ..< (snapshot.index + 1)
         let displacement = snapshot.index < targetIdx ? othersOffset : -othersOffset
         for index in affectedIndices where newCols[index].id != column.id {
+            animateReorderedColumn(newCols[index], displacement: displacement, context: context)
+        }
+    }
+
+    private func animateDurableColumnSwap(
+        from snapshot: ColumnReorderSnapshot,
+        columns cols: [NiriContainer],
+        swapped indices: (Int, Int),
+        context: NiriInteractionContext,
+        state: inout ViewportState
+    ) {
+        let newCols = columns(in: context.workspaceId)
+        let sizeKeyPath = primarySizeKeyPath(for: context.orientation)
+        state.offsetViewport(by: snapshot.activePosition - state.containerPosition(
+            at: snapshot.activeIndex, containers: newCols, gap: context.gaps, sizeKeyPath: sizeKeyPath
+        ))
+        let lower = min(indices.0, indices.1)
+        let upper = max(indices.0, indices.1)
+        var distance: CGFloat = 0
+        for index in lower ..< upper {
+            distance += cols[index][keyPath: sizeKeyPath] + context.gaps
+        }
+        let spanDelta = cols[upper][keyPath: sizeKeyPath] - cols[lower][keyPath: sizeKeyPath]
+        for index in lower ... upper {
+            let displacement = switch index {
+            case lower: distance
+            case upper: -distance - spanDelta
+            default: -spanDelta
+            }
+            guard displacement != 0 else { continue }
             animateReorderedColumn(newCols[index], displacement: displacement, context: context)
         }
     }

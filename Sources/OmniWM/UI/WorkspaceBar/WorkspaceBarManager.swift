@@ -61,6 +61,7 @@ final class WorkspaceBarManager {
     }
 
     let shellPermissions = ShellNetworkPermissions()
+    lazy var shellDesktopPresentations = ShellDesktopPresentations()
     var commandPaletteResources: ShellResources?
     var commandPaletteTheme: ShellTheme?
     var commandPaletteColorsObserver: NSObjectProtocol?
@@ -83,9 +84,12 @@ final class WorkspaceBarManager {
     let shellSessionToken = UUID().uuidString
     var shellPreview: ShellPreview?
     var shellDrag = ShellDragState()
-    var shellHiddenBarBitmaps: Set<String> = []
-    var retiredShellHiddenBarBitmaps: Set<String> = []
+    var shellHiddenBarBitmaps = ShellBitmapSet()
+    var statusItemBridge: StatusItemBridgeController?
+    var statusItemBitmaps = ShellBitmapSet()
     var menuBarHold: MenuBarAutohideHold?
+    var bannerWatcher: NativeNotificationBannerWatcher?
+
     var menuBarOverflow: NativeMenuBarOverflowWatcher? {
         didSet {
             oldValue?.setActive(false)
@@ -118,17 +122,7 @@ final class WorkspaceBarManager {
         settings.liveShellNamesForHotkeys = { [weak self] in
             self?.shellHost?.toggleNames ?? []
         }
-        settings.shellPermissions.onDecisionsChange = { [weak self, weak settings] in
-            guard let settings else { return }
-            self?.updateShellPermissions(settings)
-        }
-        if shellPermissionPrompts == nil {
-            shellPermissionPrompts = ShellPermissionPrompts(settings: settings.shellPermissions) { [weak self] in
-                ShellPermissionPromptPanel.present(
-                    $0, title: self?.shellPermissionTitle(of: $0.principal) ?? $0.principal.name, answer: $1
-                )
-            }
-        }
+        configureShellPermissions(settings: settings)
         configureDragController(controller: controller)
         syncHoverPreview(controller: controller, settings: settings)
     }
@@ -139,6 +133,9 @@ final class WorkspaceBarManager {
         menuBarHiddenByShellBars = anyBarRequestsMenuBarAutohide(bars, controller: controller, settings: settings)
         let shellHostWasRunning = shellHost != nil
         prepareShell(for: bars, settings: settings)
+        for bar in bars {
+            shellHost?.setBar(on: bar.monitor.id, hidden: !bar.visible)
+        }
         if (shellHost != nil) != shellHostWasRunning {
             let settledMenuBarHidden = anyBarRequestsMenuBarAutohide(bars, controller: controller, settings: settings)
             if settledMenuBarHidden != menuBarHiddenByShellBars {
@@ -178,6 +175,7 @@ final class WorkspaceBarManager {
             settings.workspaceBar.resolved(for: $0.monitor).notchMode == .fillLeftOfNotch
         })
         menuBarHold?.update(hiding: menuBarHiddenByShellBars)
+        bannerWatcher?.setActive(!barsByMonitor.isEmpty)
     }
 
     private func createBarForMonitor(
@@ -201,6 +199,7 @@ final class WorkspaceBarManager {
             monitor: monitor,
             appearance: appearance
         )
+        if let bannerWatcher { primary.applyNotificationBanners(bannerWatcher.banners) }
 
         let instance = WorkspaceBarInstance(
             monitor: monitor,
@@ -300,6 +299,8 @@ final class WorkspaceBarManager {
         }
         syncNotificationBadges()
         menuBarOverflow?.setActive(false)
+        bannerWatcher?.setActive(false)
+        statusItemBridge?.session.cancel()
         menuBarHold?.update(hiding: false)
     }
 
@@ -434,6 +435,7 @@ extension WorkspaceBarManager {
             monitor: instance.monitor,
             appearance: instance.primary.panel.appearance
         )
+        if let bannerWatcher { island.applyNotificationBanners(bannerWatcher.banners) }
         surfaceCoordinator.register(
             window: island.panel,
             id: instance.secondarySurfaceId(),

@@ -3,6 +3,7 @@
 
 import AppKit
 import ApplicationServices
+import Synchronization
 
 struct MenuBarItemKey: Hashable, Sendable {
     let bundleID: String
@@ -51,6 +52,23 @@ struct MenuBarItemActivationCandidate: Sendable {
     var allowsClick = true
 }
 
+final class MenuBarItemDispatch: Sendable {
+    private let sequence: @Sendable () -> UInt64
+    private let sentAfter = Atomic(UInt64.max)
+
+    init(sequence: @escaping @Sendable () -> UInt64) {
+        self.sequence = sequence
+    }
+
+    func send() {
+        sentAfter.store(sequence(), ordering: .releasing)
+    }
+
+    func admits(_ event: UInt64) -> Bool {
+        event > sentAfter.load(ordering: .acquiring)
+    }
+}
+
 enum MenuBarItemActivation: Sendable {
     case axPressed
     case clickFrame(CGRect)
@@ -62,7 +80,6 @@ enum MenuBarItemLocator {
     private static let settlePollInterval: TimeInterval = 0.05
     private static let locateDeadline: Duration = .seconds(2)
 
-    @MainActor
     static func menuTarget(
         matching target: ResolvedMenuBarItem,
         cachedItems: [ResolvedMenuBarItem],
@@ -179,6 +196,8 @@ enum MenuBarItemLocator {
     static func activate(
         candidates: [MenuBarItemActivationCandidate],
         target: ResolvedMenuBarItem,
+        settles: Bool = true,
+        dispatched: MenuBarItemDispatch? = nil,
         job: RunLoopJob
     ) throws -> MenuBarItemActivation {
         let clock = ContinuousClock()
@@ -201,12 +220,13 @@ enum MenuBarItemLocator {
                     previousFrames.removeValue(forKey: candidate.pid)
                     continue
                 }
-                if item.frame == previousFrames[candidate.pid] {
+                if !settles || item.frame == previousFrames[candidate.pid] {
                     try job.checkCancellation()
                     guard semanticIdentity(of: item.element, includesHelp: elements.count > 1) == target
                         .semanticIdentity
                     else { return .unavailable }
                     if usesAXPress(for: candidate, hosted: item.hosted) {
+                        dispatched?.send()
                         if performAXAction(
                             item.element,
                             "AXPress" as CFString,
@@ -219,9 +239,46 @@ enum MenuBarItemLocator {
                 }
                 previousFrames[candidate.pid] = item.frame
             }
+            guard settles else { break }
             Thread.sleep(forTimeInterval: settlePollInterval)
         }
         return .unavailable
+    }
+
+    private static let hitTargetRetryInterval: TimeInterval = 0.05
+
+    static func isHitTarget(
+        _ target: ResolvedMenuBarItem,
+        retryingUntil deadline: ContinuousClock.Instant?,
+        job: RunLoopJob
+    ) -> Bool {
+        let hosted = HostedItemIndex(expired: { job.isCancelled })
+        guard !job.isCancelled,
+              let owner = NSRunningApplication(processIdentifier: target.pid),
+              owner.bundleIdentifier == target.key.bundleID,
+              let items = itemElements(pid: target.pid, agent: hosted, job: job),
+              items.indices.contains(target.key.ordinal)
+        else { return false }
+        let item = items[target.key.ordinal]
+        guard item.frame == target.bounds, !job.isCancelled else { return false }
+        let element = bounded(item.element)
+        let identity = semanticIdentity(includesHelp: items.count > 1) {
+            job.isCancelled ? nil : stringAttribute($0, of: element)
+        }
+        guard identity == target.semanticIdentity, !job.isCancelled else { return false }
+        let systemWide = AXUIElementCreateSystemWide()
+        let point = item.frame.center
+        func isHit() -> Bool {
+            var hit: AXUIElement?
+            return AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hit) == .success
+                && hit.map { CFEqual($0, item.element) } == true
+        }
+        guard let deadline else { return isHit() }
+        while !job.isCancelled, ContinuousClock.now < deadline {
+            if isHit() { return true }
+            Thread.sleep(forTimeInterval: hitTargetRetryInterval)
+        }
+        return false
     }
 
     private static func itemSample(
@@ -252,7 +309,12 @@ enum MenuBarItemLocator {
         var hosted = false
     }
 
-    private static func itemElements(pid: pid_t, agent: HostedItemIndex) -> [MenuBarItemElement]? {
+    private static func itemElements(
+        pid: pid_t,
+        agent: HostedItemIndex,
+        job: RunLoopJob? = nil
+    ) -> [MenuBarItemElement]? {
+        guard job?.isCancelled != true else { return nil }
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, messagingTimeoutSeconds)
         defer { AXUIElementSetMessagingTimeout(appElement, 0) }
@@ -260,20 +322,23 @@ enum MenuBarItemLocator {
         var extrasRef: CFTypeRef?
         let extrasResult = AXUIElementCopyAttributeValue(appElement, "AXExtrasMenuBar" as CFString, &extrasRef)
         if extrasResult == .noValue { return agent.items(for: pid) }
-        guard extrasResult == .success,
+        guard extrasResult == .success, job?.isCancelled != true,
               let extras = extrasRef, CFGetTypeID(extras) == AXUIElementGetTypeID()
         else { return nil }
 
         let extrasElement = unsafeDowncast(extras as AnyObject, to: AXUIElement.self)
         var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(extrasElement, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+        let extrasForRead = job == nil ? extrasElement : bounded(extrasElement)
+        guard AXUIElementCopyAttributeValue(extrasForRead, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement]
         else { return nil }
 
         var items: [MenuBarItemElement] = []
         items.reserveCapacity(children.count)
         for child in children {
-            guard let frame = frame(of: child), !frame.isEmpty else { return nil }
+            guard job?.isCancelled != true,
+                  let frame = frame(of: job == nil ? child : bounded(child)), !frame.isEmpty
+            else { return nil }
             items.append(MenuBarItemElement(
                 element: child,
                 frame: frame
@@ -326,5 +391,28 @@ enum MenuBarItemLocator {
         var valueRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, "AXFrame" as CFString, &valueRef) == .success else { return nil }
         return AXAttributeValue.rectValue(valueRef)
+    }
+}
+
+extension MenuBarItemLocator {
+    static func currentItems(
+        candidates: [MenuBarAppCandidate],
+        agent: HostedItemIndex = HostedItemIndex(),
+        job: RunLoopJob
+    ) throws -> [String: [ResolvedMenuBarItem]] {
+        var resolved: [String: [ResolvedMenuBarItem]] = [:]
+        for candidate in candidates where resolved[candidate.bundleID]?.isEmpty != false {
+            try job.checkCancellation()
+            guard let elements = itemElements(pid: candidate.pid, agent: agent, job: job) else { continue }
+            resolved[candidate.bundleID] = elements.enumerated().map { ordinal, item in
+                ResolvedMenuBarItem(
+                    key: MenuBarItemKey(bundleID: candidate.bundleID, ordinal: ordinal),
+                    pid: candidate.pid,
+                    bounds: item.frame,
+                    semanticIdentity: semanticIdentity(of: item.element, includesHelp: elements.count > 1)
+                )
+            }
+        }
+        return resolved
     }
 }

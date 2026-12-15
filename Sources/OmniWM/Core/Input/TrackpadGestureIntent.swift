@@ -165,6 +165,23 @@ enum TrackpadGestureIntent {
             || (config.workspaceSwipeEnabled && fingerCount == config.workspaceSwipeFingerCount)
     }
 
+    static func allowsRearm(
+        _ config: Config,
+        from fingerCount: Int,
+        overviewAction: OverviewGestureAction?,
+        to landedFingerCount: Int
+    ) -> Bool {
+        guard landedFingerCount > fingerCount,
+              allowsGestureStart(config, fingerCount: landedFingerCount)
+        else { return false }
+        switch overviewAction {
+        case nil: return true
+        case .open: return windowGestureMode(config, fingerCount: landedFingerCount) == nil
+        case .close,
+             .resume: return false
+        }
+    }
+
     static func hasCandidateMode(
         _ config: Config,
         fingerCount: Int,

@@ -90,7 +90,8 @@ final class BorderSurfaceApplier {
     func apply(
         _ desired: DesiredBorderSurface?,
         forceOrdering: Bool,
-        refreshCornerRadii: Bool = true
+        refreshCornerRadii: Bool = true,
+        fadeInDuration: TimeInterval? = nil
     ) -> BorderSurfaceApplyResult {
         guard let desired else {
             hide()
@@ -108,10 +109,11 @@ final class BorderSurfaceApplier {
             desiredSize: desired.frame.size,
             refresh: refreshCornerRadii && desired.presentation == nil
         )
-        let ordersAboveTarget = desired.presentation == nil
+        let ordersAboveTarget = desired.config.aboveWindows && desired.presentation == nil
             && (cornerSample != nil || retryIsExhausted(for: desired.token, desiredSize: desired.frame.size))
         if appliedOrdersAboveTarget == ordersAboveTarget, canReuseAppliedBorder(desired, cornerSample: cornerSample) {
             BorderOpMetricsRecorder.shared.noteShortCircuit()
+            if let fadeInDuration { borderWindow?.fadeInAfterWorkspaceSwitch(duration: fadeInDuration) }
             if forceOrdering {
                 borderWindow?.reorder(
                     relativeTo: desired.token,
@@ -130,7 +132,8 @@ final class BorderSurfaceApplier {
             cornerRadii: cornerSample?.radii ?? defaultCornerRadii,
             cornerContour: cornerSample?.contour,
             forceOrdering: forceOrdering,
-            ordersAboveTarget: ordersAboveTarget
+            ordersAboveTarget: ordersAboveTarget,
+            fadeInDuration: fadeInDuration
         ) == true else {
             applied = nil
             appliedCornerSample = nil
@@ -180,6 +183,15 @@ final class BorderSurfaceApplier {
 
     func ringWindowId(orderedAbove target: UInt32) -> UInt32? {
         borderWindow?.windowId(orderedAbove: target)
+    }
+
+    func restoreRingOrdering(above token: WindowToken) {
+        guard applied?.token == token, appliedOrdersAboveTarget else { return }
+        borderWindow?.reorder(relativeTo: token, ordersAboveTarget: true)
+    }
+
+    func cancelWorkspaceFade() {
+        borderWindow?.cancelWorkspaceFade()
     }
 
     func cleanup() {
