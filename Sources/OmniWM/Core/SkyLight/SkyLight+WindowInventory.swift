@@ -115,6 +115,33 @@ extension SkyLight {
         } succeeded: { $0 != nil }
     }
 
+    func visitWindowsAbove(_ windowId: Int, _ visit: @MainActor (Int) -> Bool) -> Bool {
+        func scan(_ count: Int, idAt: (Int) -> Int) -> Bool {
+            for index in 0 ..< count {
+                let id = idAt(index)
+                if id == windowId { return true }
+                if !visit(id) { return false }
+            }
+            return false
+        }
+
+        if let read = queries.getOnScreenWindowList {
+            let connection = getMainConnectionID()
+            let stackCapacity = 256
+            let found = withUnsafeTemporaryAllocation(of: CGWindowID.self, capacity: stackCapacity) { ids -> Bool? in
+                var count: Int32 = 0
+                guard connection != 0, let base = ids.baseAddress,
+                      read(connection, 0, Int32(ids.count), base, &count) == .success,
+                      count > 0, count < ids.count
+                else { return nil }
+                return scan(Int(count)) { Int(ids[$0]) }
+            }
+            if let found { return found }
+        }
+        guard let windows = omniwm_copy_on_screen_window_ids() else { return false }
+        return scan(CFArrayGetCount(windows)) { Int(bitPattern: CFArrayGetValueAtIndex(windows, $0)) }
+    }
+
     func onScreenWindowRanksFrontToBack() -> [UInt32: Int] {
         guard let windows = omniwm_copy_on_screen_window_ids() else { return [:] }
         let count = CFArrayGetCount(windows)
@@ -170,6 +197,22 @@ extension SkyLight {
     private static func overlapsForFocusRaise(_ target: CGRect, _ candidate: CGRect) -> Bool {
         let overlap = target.intersection(candidate)
         return !overlap.isNull && overlap.width > 4 && overlap.height > 4
+    }
+
+    func queryAfterSubmittedMoves(windowIds: Set<UInt32>) async throws -> [UInt32: WindowServerInfo]? {
+        try Task.checkCancellation()
+        guard !isTransactionScopeActive, let connection = windowInfoConnection() else { return nil }
+        let main = getMainConnectionID()
+        guard main != 0 else { return nil }
+        let create = transactions.transactionCreate
+        let commit = transactions.transactionCommit
+        let query = windowInfoQuery(windowIds)
+        return try await connection.perform { independent in
+            guard let marker = create(main)?.takeRetainedValue() else { return nil }
+            let synchronous: Int32 = 1
+            commit(marker, synchronous)
+            return query.read(connectionId: independent)
+        }
     }
 
     func queryWindowInfoDeferred(

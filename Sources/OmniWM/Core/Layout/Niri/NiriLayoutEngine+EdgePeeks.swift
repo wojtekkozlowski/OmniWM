@@ -130,7 +130,7 @@ extension NiriLayoutEngine {
                     orientation: orientation,
                     availableSpace: horizontal ? workingFrame.width : workingFrame.height,
                     gaps: gap,
-                    contentInset: horizontal ? tabContentInset(for: column) : 0
+                    contentInset: tabPrimaryInset(for: column, orientation: orientation)
                 )
             }
             firstRoom = StripEndPeekRoom(
@@ -229,8 +229,10 @@ extension NiriLayoutEngine {
         let activePosition = input.containerSpans.prefix(input.activeIndex).reduce(0) { $0 + $1 + input.gap }
         let viewStart = areas.viewStartRestoringEdgePeeks(
             activePosition + offset,
-            spans: input.containerSpans,
-            gap: input.gap
+            focusedIndex: input.selectedIndex,
+            count: input.containerSpans.count,
+            gap: input.gap,
+            spanAt: { input.containerSpans[$0] }
         )
         return viewStart - activePosition
     }

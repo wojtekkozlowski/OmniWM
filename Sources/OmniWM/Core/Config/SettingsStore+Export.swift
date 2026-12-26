@@ -22,7 +22,7 @@ extension SettingsStore {
             hyperKeyModifiers: hyperKeyModifiers,
             workspaceBar: workspaceBar.export(),
             island: island.export(),
-            scratchpads: SettingsExport.Scratchpads(labels: scratchpadLabels),
+            scratchpads: SettingsExport.Scratchpads(labels: scratchpadLabels, autoHide: scratchpadAutoHide),
             monitorBarSettings: workspaceBar.monitorOverrides,
             appRules: appRules,
             monitorOrientationSettings: monitors.orientationOverrides,
@@ -51,19 +51,25 @@ extension SettingsStore {
             shellPermissions: shellPermissions.export()
         )
         workspaces.exportBehavior(into: &export)
-        exportAppearance(into: &export)
+        exportWindowBehavior(into: &export)
         return export
     }
 
-    private func exportAppearance(into export: inout SettingsExport) {
+    private func exportWindowBehavior(into export: inout SettingsExport) {
         export.tabRailAppIcons = tabRailAppIcons
         export.tabRailMode = tabRailMode
+        export.tabRailPosition = tabRailPosition
+        export.tileSettingsWindow = tileSettingsWindow
+        export.externalClaimsEnabled = externalClaimsEnabled
+        export.workspaceSlideDirection = workspaceSlideDirection
     }
 
     func applyServiceSettings(_ export: SettingsExport) {
         preventSleepEnabled = export.preventSleepEnabled
         updateChecksEnabled = export.updateChecksEnabled
+        tileSettingsWindow = export.tileSettingsWindow
         ipcEnabled = export.ipcEnabled
+        externalClaimsEnabled = export.externalClaimsEnabled
         gestures.apply(export.gestures)
         statusBar.apply(export.statusBar)
         statusMenu.apply(export.statusMenu)
@@ -71,6 +77,7 @@ extension SettingsStore {
         animationsEnabled = export.animationsEnabled
         animationSpeed = export.animationSpeed
         slideWorkspaceSwitches = export.slideWorkspaceSwitches
+        workspaceSlideDirection = export.workspaceSlideDirection
         pausePalettePasteDuringSecureInput = export.pausePalettePasteDuringSecureInput
         showSecureInputExplanation = export.showSecureInputExplanation
         clipboard.apply(export.clipboard)
@@ -81,6 +88,7 @@ extension SettingsStore {
 
         tabRailAppIcons = export.tabRailAppIcons
         tabRailMode = export.tabRailMode
+        tabRailPosition = export.tabRailPosition
         shellPermissions.apply(export.shellPermissions)
         appTheming.apply(export.appTheming)
     }

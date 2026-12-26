@@ -12,6 +12,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     private(set) var isVisible = false
     private(set) var isExpanded = false
     var actionFeedbackText: String?
+    var applicationActions: CommandPaletteApplicationActions?
     var searchText = "" {
         didSet {
             if searchText != oldValue { actionFeedbackText = nil }
@@ -46,6 +47,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     var selectedItemID: CommandPaletteSelectionID? {
         didSet {
             if selectedItemID != oldValue {
+                applicationActions = nil
                 actionFeedbackText = nil
                 loadSelectedClipboardPreview()
             }
@@ -54,6 +56,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
 
     var windows: [CommandPaletteWindowItem] = [] {
         didSet {
+            windowActionHint = nil
             shellRowCache.removeAll(keepingCapacity: true)
             filterInputDidChange()
         }
@@ -130,6 +133,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     var isPresentingModalPrompt = false
     var clipboardPreviewGeneration = 0
     @ObservationIgnored var shellObservationGeneration = 0
+    @ObservationIgnored var windowActionHint: (token: WindowToken, available: Bool)?
     @ObservationIgnored var shellRowCache: [WindowToken: ShellCommandPaletteData.Row] = [:]
     @ObservationIgnored var shellCommandRowCache: [String: ShellCommandPaletteData.Row] = [:]
     @ObservationIgnored var shellMenuRowCache: [UUID: ShellCommandPaletteData.Row] = [:]
@@ -165,14 +169,15 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     init(
         motionPolicy: MotionPolicy,
         environment: CommandPaletteEnvironment = .init(),
-        ownedWindowRegistry: OwnedWindowRegistry = .shared
+        ownedWindowRegistry: OwnedWindowRegistry = .shared,
+        pointer: CommandPalettePanel.Pointer = .init()
     ) {
         self.environment = environment
         menuSession = CommandPaletteMenuSession(environment: environment)
         let focusSession = CommandPaletteFocusSession(environment: environment)
         self.focusSession = focusSession
         actionExecutor = CommandPaletteActionExecutor(environment: environment, focusSession: focusSession)
-        presentation = CommandPalettePanel(motionPolicy: motionPolicy, ownedWindowRegistry: ownedWindowRegistry)
+        presentation = CommandPalettePanel(motionPolicy: motionPolicy, registry: ownedWindowRegistry, pointer: pointer)
         super.init()
     }
 
@@ -263,6 +268,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
     }
 
     func activateSelectedMode() {
+        applicationActions = nil
         guard let mode = resolvedInitialMode(selectedMode) else {
             dismiss(reason: .superseded)
             return
@@ -289,7 +295,9 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
         updateSelectionAfterFilterChange()
         if isVisible { syncShellContent() }
     }
+}
 
+extension CommandPaletteController {
     func filterInputDidChange() {
         if isUnifiedSearch {
             refreshUnifiedResults()
@@ -338,9 +346,7 @@ final class CommandPaletteController: NSObject, NSWindowDelegate {
             }
         })
     }
-}
 
-extension CommandPaletteController {
     func dismissForLauncherSelection() {
         dismiss(reason: .selection)
     }
@@ -355,6 +361,7 @@ extension CommandPaletteController {
         let wasVisible = isVisible
         if reason == .failure { deferredShellSource = nil }
         nativeMenu.cancel()
+        applicationActions = nil
         shellPreviewCache = nil
         shellImageCache.removeAll(keepingCapacity: true)
         finishShellFileIconDemand([])

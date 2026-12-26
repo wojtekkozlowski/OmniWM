@@ -100,8 +100,29 @@ extension DwindleLayoutHandler {
             if engine.balanceSizes(in: wsId) {
                 recordLayoutOperation(.sizesBalanced, in: wsId)
             }
+            recheckDisplaySizedWindows(in: wsId, engine: engine, controller: controller)
             controller.layoutRefreshController.requestLayoutCommandRelayout(
                 affectedWorkspaceIds: [wsId]
+            )
+        }
+    }
+
+    private func recheckDisplaySizedWindows(
+        in workspaceId: WorkspaceDescriptor.ID, engine: DwindleLayoutEngine, controller: WMController
+    ) {
+        let manager = controller.workspaceManager
+        guard let display = manager.monitor(for: workspaceId)?.visibleFrame.size else { return }
+        manager.windowQueries.forEachWindowForLayoutSnapshot(in: workspaceId, mode: .tiling) { entry in
+            let token = entry.token
+            guard let minimum = manager.observedSizeEvidence(for: token)?.minSize,
+                  let window = entry.axRef, controller.isManagedWindowDisplayable(entry),
+                  engine.containsWindow(token, in: workspaceId),
+                  !engine.isInactiveGroupMember(token, in: workspaceId),
+                  !engine.isWindowFullscreen(token, in: workspaceId),
+                  !controller.axManager.hasLedgerFrameWrite(for: token.windowId)
+            else { return }
+            controller.axManager.frameLedger.recheckDisplayClamp(
+                for: token, window: window, minimum: minimum, display: display
             )
         }
     }
@@ -109,7 +130,9 @@ extension DwindleLayoutHandler {
     func enableDwindleLayout() {
         guard let controller else { return }
         let engine = DwindleLayoutEngine()
-        engine.tabRailWidth = controller.tabRailReservedWidth
+        let reservation = tabRailReservation
+        engine.tabRailWidth = reservation.width
+        engine.tabRailEdge = reservation.edge
         engine.animationClock = controller.animationClock
         controller.dwindleEngine = engine
         controller.layoutRefreshController.requestRelayout(reason: .layoutConfigChanged)

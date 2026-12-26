@@ -108,22 +108,33 @@ struct Monitor: Identifiable, Hashable {
     }
 
     static func current() -> [Monitor] {
+        sampleScreens(preserveAmbiguousUUIDs: false)
+    }
+
+    @inline(__always)
+    static func sampleScreens(preserveAmbiguousUUIDs: Bool) -> [Monitor] {
         let screens = NSScreen.screens
+        var menuBar = MenuBarInsetSample(autoHides: MenuBarInsetSample.autohidePreference == true)
         let mainDisplayId = Self.mainDisplayId { screens.first { $0.frame.origin == .zero }?.displayId }
         let monitors = screens.compactMap { screen -> Monitor? in
             guard let displayId = screen.displayId else {
                 FallbackFiringRecorder.shared.note(.monitor, "nsScreenDisplayIdNil")
                 return nil
             }
-            let hasNotch = screen.safeAreaInsets.top > 0
+            let safeAreaTop = screen.safeAreaInsets.top
             return Monitor(
                 id: ID(displayId: displayId),
                 displayId: displayId,
                 frame: screen.frame,
-                visibleFrame: screen.visibleFrame,
-                hasNotch: hasNotch,
+                visibleFrame: menuBar.visibleFrame(
+                    screen.visibleFrame,
+                    screen: screen.frame,
+                    safeAreaTop: safeAreaTop,
+                    displayBounds: CGDisplayBounds(displayId)
+                ),
+                hasNotch: safeAreaTop > 0,
                 notchRange: notchRange(of: screen),
-                notchHeight: screen.safeAreaInsets.top,
+                notchHeight: safeAreaTop,
                 backingScale: screen.backingScaleFactor,
                 physicalSize: physicalSize(reported: CGDisplayScreenSize(displayId), logical: screen.frame.size),
                 name: screen.localizedName,
@@ -131,7 +142,7 @@ struct Monitor: Identifiable, Hashable {
                 isMain: isMain(displayId: displayId, frame: screen.frame, mainDisplayId: mainDisplayId)
             )
         }
-        return discardingAmbiguousDisplayUUIDs(in: monitors)
+        return preserveAmbiguousUUIDs ? monitors : discardingAmbiguousDisplayUUIDs(in: monitors)
     }
 
     static func physicalSize(reported: CGSize, logical: CGSize) -> CGSize? {

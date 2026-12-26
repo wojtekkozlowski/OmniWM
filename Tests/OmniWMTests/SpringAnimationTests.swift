@@ -5,6 +5,67 @@
 import XCTest
 
 final class SpringAnimationTests: XCTestCase {
+    func testInterruptedColumnMovePreservesSpeedAndKeepsTheReversalRate() throws {
+        let config = SpringConfig.niriWindowMovement
+        let frequency = sqrt(config.stiffness)
+        let columnWidth: CGFloat = 1
+        for displacement in [columnWidth, -columnWidth] {
+            let column = NiriContainer()
+            let clock = AnimationClock()
+            let prior = SpringAnimation.UnitDecay(startTime: clock.now(), config: config, initialVelocity: -frequency)
+            column.shift(by: columnWidth, orientation: .horizontal, timing: prior)
+            column.animateMoveFrom(
+                displacement: CGPoint(x: displacement, y: 0), clock: clock, config: config, animated: true
+            )
+
+            let move = try XCTUnwrap(column.moveAnimation)
+            let interruption = move.animation.startTime
+            let rate = prior.velocity(at: interruption)
+            XCTAssertLessThan(rate, 0)
+            XCTAssertEqual(move.fromOffset, displacement + columnWidth * prior.value(at: interruption))
+            if displacement > 0 {
+                XCTAssertEqual(move.speed(at: interruption), columnWidth * rate, accuracy: config.velocityEpsilon)
+            } else {
+                XCTAssertEqual(move.animation.velocity(at: interruption), rate, accuracy: config.velocityEpsilon)
+            }
+        }
+    }
+
+    func testNavigationReversalBrakesBeforeTheOrdinarySpringTurns() {
+        let config = SpringConfig.niriHorizontalViewMovement
+        let frequency = sqrt(config.stiffness)
+        let distance = 1.0
+        let speed = frequency * distance
+        let ordinary = SpringAnimation(from: distance, to: 0, initialVelocity: speed, startTime: 0, config: config)
+        let reversal = SpringAnimation(
+            from: distance, to: 0, initialVelocity: speed, startTime: 0, config: config, navigation: .reversal
+        )
+        let ordinaryTurn = speed / (frequency * (frequency * distance + speed))
+
+        XCTAssertEqual(reversal.value(at: 0), distance)
+        XCTAssertEqual(reversal.velocity(at: 0), speed)
+        XCTAssertLessThan(reversal.value(at: ordinaryTurn), ordinary.value(at: ordinaryTurn))
+        XCTAssertLessThan(reversal.velocity(at: ordinaryTurn), 0)
+        XCTAssertEqual(reversal.duration, ordinary.duration)
+        XCTAssertEqual(reversal.value(at: ordinary.duration), 0)
+        XCTAssertEqual(reversal.velocity(at: ordinary.duration), 0)
+    }
+
+    func testReversalVelocityTracksTheBrakedPositionInBothDirections() {
+        let config = SpringConfig.niriHorizontalViewMovement
+        let period = 1 / sqrt(config.stiffness)
+        let step = period * cbrt(Double.ulpOfOne)
+        for direction in [-1.0, 1.0] {
+            let speed = direction / period
+            let spring = SpringAnimation(
+                from: direction, to: 0, initialVelocity: speed, startTime: 0, config: config, navigation: .reversal
+            )
+            let time = period / 2
+            let slope = (spring.value(at: time + step) - spring.value(at: time - step)) / (2 * step)
+            XCTAssertEqual(spring.velocity(at: time), slope, accuracy: abs(speed) * sqrt(Double.ulpOfOne))
+        }
+    }
+
     func testZeroDampingSettlesImmediately() {
         let animation = SpringAnimation(
             from: 10,

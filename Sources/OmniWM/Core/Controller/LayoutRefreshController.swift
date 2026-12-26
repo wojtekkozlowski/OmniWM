@@ -44,6 +44,7 @@ import QuartzCore
     }
 
     var layoutState = LayoutRefreshState()
+    var parkingObstacles: [ExternalDisplayBounds] = []
     var carriedWindowDrawStamp: CarriedWindowDrawStamp?
     private var layoutBuildMetrics = LayoutBuildMetrics()
     var displayTickMetrics = DisplayTickMetrics()
@@ -78,6 +79,22 @@ import QuartzCore
 
     func primeFrames(for targets: [HideTarget], skipping isKnown: (HideTarget) -> Bool) {
         activeFrameContext?.prime(targets, skipping: isKnown, using: windowBoundsProvider)
+    }
+
+    @inline(never)
+    func withTerminalHideBounds(
+        for targets: borrowing [HideTarget],
+        eligible: Bool,
+        _ apply: ([UInt32: CGRect]?) -> Void
+    ) {
+        guard eligible, targets.count > 1, activeFrameContext == nil, SkyLight.shared.isTransactionScopeActive else {
+            return apply(nil)
+        }
+        let ids = targets.compactMap { target in
+            target.entry.axRef == nil ? nil : UInt32(exactly: target.entry.windowId)
+        }
+        guard ids.count > 1 else { return apply(nil) }
+        apply(windowBoundsProvider(ids))
     }
 
     func fastFrame(for token: WindowToken, axRef: AXWindowRef?) -> CGRect? {
@@ -258,9 +275,7 @@ extension LayoutRefreshController {
         for entry: WindowState,
         hiddenState: HiddenState
     ) -> Bool {
-        entry.axRef != nil && !hiddenState.workspaceInactive
-            && entry.mode == .floating
-            && hiddenState.restoresViaFloatingState
+        entry.axRef != nil && entry.mode == .floating && hiddenState.isScratchpad
     }
 
     func beginPendingRevealTransaction(

@@ -7,6 +7,14 @@ import Foundation
 import XCTest
 
 final class SettingsFileModelTests: XCTestCase {
+    func testSettingsWindowFloatsByDefaultAndTilingRoundTrips() throws {
+        var export = SettingsExport.defaults()
+        XCTAssertFalse(export.tileSettingsWindow)
+        export.tileSettingsWindow = true
+        let data = try SettingsLuauDocument.initialSource(export)
+        XCTAssertEqual(try SettingsLuauFixture.decode(data), export)
+    }
+
     func testScrollModifierChoicesRoundTripWithOptionShiftDefault() throws {
         var export = SettingsExport.defaults()
         XCTAssertEqual(export.gestures.scrollModifierKey, .optionShift)
@@ -183,6 +191,16 @@ final class SettingsFileModelTests: XCTestCase {
         XCTAssertFalse(result.export.slideWorkspaceSwitches)
     }
 
+    func testWorkspaceSlideDirectionDefaultsToSwipeAndRoundTrips() throws {
+        var export = SettingsExport.defaults()
+        XCTAssertEqual(export.workspaceSlideDirection, .swipe)
+        for direction in WorkspaceSlideDirection.allCases {
+            export.workspaceSlideDirection = direction
+            let data = try SettingsLuauDocument.initialSource(export)
+            XCTAssertEqual(try SettingsLuauFixture.decode(data), export)
+        }
+    }
+
     @MainActor
     func testWorkspaceFocusBorderFadeDefaultsOffAndRoundTrips() throws {
         let settings = makeSettingsStore()
@@ -296,6 +314,43 @@ final class SettingsFileModelTests: XCTestCase {
                 $0.localizedDescription,
                 #"settings.luau:2: appearance.tabRailMode: Unsupported choice "overlayy". "#
                     + #"Expected one of "reserved", "overlay", "hidden"."#
+            )
+        }
+    }
+
+    func testTabRailPositionDefaultsAndRoundTrips() throws {
+        var export = SettingsExport.defaults()
+        XCTAssertEqual(export.tabRailPosition, .left)
+
+        for position in TabRailPosition.allCases {
+            export.tabRailPosition = position
+            let data = try SettingsLuauDocument.initialSource(export)
+            XCTAssertEqual(
+                try SettingsLuauFixture.fields(in: data)["appearance"]?["tabRailPosition"],
+                .string(position.rawValue)
+            )
+            XCTAssertEqual(try SettingsLuauFixture.decode(data), export)
+        }
+    }
+
+    func testMissingTabRailPositionDefaultsToLeft() throws {
+        let withoutKey = try canonicalDefaultLines { lines in
+            let index = try XCTUnwrap(lines.firstIndex { $0.contains("tabRailPosition = \"left\"") })
+            lines.remove(at: index)
+        }
+
+        let result = try SettingsLuauDocument(withoutKey)
+
+        XCTAssertEqual(result.export.tabRailPosition, .left)
+    }
+
+    func testUnknownTabRailPositionIsRejectedWithItsChoices() throws {
+        let source = ["return { appearance = {", "tabRailPosition = 'topp'", "} }"]
+        XCTAssertThrowsError(try SettingsLuauDocument(Data(source.joined(separator: "\n").utf8))) {
+            XCTAssertEqual(
+                $0.localizedDescription,
+                #"settings.luau:2: appearance.tabRailPosition: Unsupported choice "topp". "#
+                    + #"Expected one of "left", "top"."#
             )
         }
     }
@@ -1120,8 +1175,7 @@ final class SettingsFileModelTests: XCTestCase {
 
     @MainActor
     private func makeSettingsStore() -> SettingsStore {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMSettingsCodecTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMSettingsCodecTests")
         return SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

@@ -5,6 +5,33 @@ import Foundation
 
 typealias IntentID = UInt64
 
+struct WorkerRaise {
+    let token: WindowToken
+    let workspaceId: WorkspaceDescriptor.ID
+    let requestId: IntentID?
+    var job: RunLoopJob?
+    var required: Bool
+
+    init(request: ManagedFocusRequest, required: Bool) {
+        token = request.token
+        workspaceId = request.workspaceId
+        requestId = request.requestId
+        self.required = required
+    }
+
+    init(token: WindowToken, workspaceId: WorkspaceDescriptor.ID, job: RunLoopJob) {
+        self.token = token
+        self.workspaceId = workspaceId
+        requestId = nil
+        self.job = job
+        required = true
+    }
+
+    func matches(_ request: ManagedFocusRequest) -> Bool {
+        requestId == request.requestId && token == request.token && workspaceId == request.workspaceId
+    }
+}
+
 struct ManagedFocusRetryRuntimeSnapshot: Equatable, Sendable {
     var attempts: UInt64 = 0
     var sourceChanges: UInt64 = 0
@@ -60,6 +87,7 @@ struct AppTerminationFocusRecoveryPayload: Equatable, Sendable {
     var departingToken: WindowToken
     let workspaceId: WorkspaceDescriptor.ID
     var preferredTiledToken: WindowToken
+    let departedFromFloating: Bool
     var phase: AppTerminationFocusRecoveryPhase
     var terminationHandled = false
 
@@ -209,6 +237,7 @@ struct Intent: Equatable, Sendable {
     let id: IntentID
     var kind: IntentKind
     var origin: ManagedFocusOrigin
+    var isFocusRestoration = false
     let issuedAtSeq: UInt64
     var phase: IntentPhase = .pending
     var retryCount: Int = 0

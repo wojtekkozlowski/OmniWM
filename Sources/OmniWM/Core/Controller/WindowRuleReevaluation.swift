@@ -20,8 +20,14 @@ struct WindowRuleReevaluation {
     private var resolvedAnyTarget = false
     private var relayoutNeeded = false
     private var ruleRelayoutNeeded = false
+    private var cancelledDisplacedFocus = false
     private var evaluatedAnyWindow = false
     private var affectedWorkspaceIds: Set<WorkspaceDescriptor.ID> = []
+
+    struct Evidence {
+        var windowInfo: WindowServerInfo?
+        var facts: AXWindowService.CollectedFacts?
+    }
 
     init(
         controller: WMController,
@@ -63,35 +69,70 @@ struct WindowRuleReevaluation {
         let pidTargets = collectDirectTargets(targets)
         guard await collectPIDTargets(pidTargets), nativeEpochIsCurrent else { return outcome(stale: true) }
         guard !tokensToReevaluate.isEmpty else { return outcome(stale: false) }
-        let batchedWindowInfoByToken = await batchedWindowServerInfo(for: tokensToReevaluate)
+        var evidence = await batchedWindowServerInfo(for: tokensToReevaluate)
         guard isCurrent else { return outcome(stale: true) }
+        if context == .automatic, !(await prepareAutomaticFacts(into: &evidence)) {
+            return outcome(stale: true)
+        }
         if context == .explicitRuleApply, stillWantsExplicitApply?() == false {
             context = .automatic
         }
-        applyPreparedTargets(batchedWindowInfoByToken, didApply: didApply)
+        applyPreparedTargets(evidence, didApply: didApply)
         return outcome(stale: false)
+    }
+
+    private mutating func prepareAutomaticFacts(into evidence: inout [WindowToken: Evidence]?) async -> Bool {
+        guard evidence != nil else { return true }
+        for token in tokensToReevaluate {
+            guard let entry = controller.workspaceManager.entry(for: token),
+                  entry.target.hostedMetadata == nil, let current = entry.axRef,
+                  let ref = liveWindowsByToken[token], sameAXWindowIdentity(current, ref),
+                  let worker = AppAXContextRegistry.contexts[token.pid]?.axThread
+            else { continue }
+            let app = controller.resolvedAppInfo(for: token.pid)
+            let policy = app?.activationPolicy
+            let bundleId = app?.bundleId
+            let needsTitle = controller.windowRuleEngine.requiresTitle(for: bundleId, appName: app?.name)
+            let read = controller.axEventHandler.ruleReevaluation.readWindowFacts
+            do {
+                let facts = try await worker.runInLoop { _ in
+                    read(ref, policy, bundleId, needsTitle)
+                }
+                evidence?[token, default: Evidence()].facts = facts
+            } catch {
+                guard isCurrent else { return false }
+                DiagnosticsEventRecorder.shared.recordLifecycle(name: "rules.windowFacts.failed")
+                tokensToReevaluate.remove(token)
+                continue
+            }
+            guard isCurrent, AppAXContextRegistry.contexts[token.pid]?.axThread === worker,
+                  let bound = controller.workspaceManager.entry(for: token)?.axRef,
+                  sameAXWindowIdentity(ref, bound)
+            else { return false }
+        }
+        return true
     }
 
     private mutating func prepareWindow(
         _ token: WindowToken,
-        windowInfo: WindowServerInfo?,
+        evidence: Evidence?,
         windowServerLookupAttempted: Bool
     ) -> RuleReevaluationWindow? {
         let existingEntry = controller.workspaceManager.entry(for: token)
         guard existingEntry?.target.hostedMetadata == nil else { return nil }
-        let axRef = liveWindowsByToken[token] ?? existingEntry?.axRef
-        guard let axRef else { return nil }
+        guard let axRef = liveWindowsByToken[token] ?? existingEntry?.axRef else { return nil }
         let isTracked = existingEntry?.token != nil
+        if !isTracked, controller.axEventHandler.isExternallyHeld(
+            token, axRef: axRef, frame: evidence?.windowInfo?.frame
+        ) { return nil }
         let createPlacementContext = isTracked
             ? nil : controller.axEventHandler.pendingCreatePlacementContext(for: token.windowId)
-        let placementOrigin: WorkspacePlacementOrigin = createPlacementContext == nil
-            ? .discovery
-            : .liveCreate
+        let placementOrigin: WorkspacePlacementOrigin = createPlacementContext == nil ? .discovery : .liveCreate
 
         evaluatedAnyWindow = true
         let (evaluation, scratchpadRelease) = evaluate(
             token, axRef: axRef, isTracked: isTracked,
-            windowInfo: windowInfo, windowServerLookupAttempted: windowServerLookupAttempted
+            evidence: evidence, windowServerLookupAttempted: windowServerLookupAttempted
         )
         let ruleEffects = evaluation.decision.disposition == .undecided
             ? existingEntry?.ruleEffects ?? evaluation.decision.ruleEffects
@@ -145,7 +186,9 @@ struct WindowRuleReevaluation {
             controller.axEventHandler.discardCreatePlacementContext(for: token.windowId)
         }
     }
+}
 
+extension WindowRuleReevaluation {
     private mutating func apply(_ window: RuleReevaluationWindow) {
         let candidate = ManagedReplacementCandidateFacts(
             bundleId: window.evaluation.facts.ax.bundleId,
@@ -212,7 +255,7 @@ struct WindowRuleReevaluation {
         ).workspaceId
     }
 
-    private func admitIfNeeded(_ window: RuleReevaluationWindow, workspaceId: WorkspaceDescriptor.ID) {
+    private mutating func admitIfNeeded(_ window: RuleReevaluationWindow, workspaceId: WorkspaceDescriptor.ID) {
         let shouldAdmit = window.existingEntry.map {
             LayoutRefreshController.shouldReadmitTrackedWindow(
                 entry: $0,
@@ -254,6 +297,7 @@ struct WindowRuleReevaluation {
             if let displacedFocusRequest,
                controller.intentLedger.cancelManagedRequest(requestId: displacedFocusRequest) != nil
             {
+                cancelledDisplacedFocus = true
                 controller.scratchpadStacking.abortScratchpadStacking(matching: displacedFocusRequest)
             }
         }
@@ -322,7 +366,7 @@ struct WindowRuleReevaluation {
 
 extension WindowRuleReevaluation {
     private mutating func applyPreparedTargets(
-        _ batchedWindowInfoByToken: [WindowToken: WindowServerInfo]?,
+        _ evidence: [WindowToken: Evidence]?,
         didApply: (borrowing WMController.WindowDecisionEvaluation) -> Void
     ) {
         let queue = script?.cause == nil ? nil : script?.owner.currentQueue(in: controller)
@@ -333,8 +377,8 @@ extension WindowRuleReevaluation {
             return $0.pid < $1.pid
         }) {
             guard let window = prepareWindow(
-                token, windowInfo: batchedWindowInfoByToken?[token],
-                windowServerLookupAttempted: batchedWindowInfoByToken != nil
+                token, evidence: evidence?[token],
+                windowServerLookupAttempted: evidence != nil
             ) else { continue }
             apply(window)
             if context == .explicitRuleApply { didApply(window.evaluation) }
@@ -343,9 +387,7 @@ extension WindowRuleReevaluation {
     }
 
     private func finish() {
-        controller.workspaceManager.promoteLifetimeAuthorityForObservedTopLevelWindows(
-            topLevelInventoryTokens
-        )
+        controller.workspaceManager.promoteLifetimeAuthorityForObservedTopLevelWindows(topLevelInventoryTokens)
 
         let evaluatedPIDs = Set(tokensToReevaluate.map(\.pid))
         controller.axManager.bindManagedWindows(
@@ -357,6 +399,9 @@ extension WindowRuleReevaluation {
                 reason: .windowRuleReevaluation,
                 affectedWorkspaceIds: affectedWorkspaceIds
             )
+        }
+        if cancelledDisplacedFocus {
+            controller.layoutRefreshController.workspaceSwipe.retryDeferredFocusIfNeeded()
         }
     }
 
@@ -372,7 +417,9 @@ extension WindowRuleReevaluation {
             switch target {
             case let .window(token):
                 let existingEntry = controller.workspaceManager.entry(for: token)
-                if let axRef = resolveAXWindowRef(for: token) {
+                if let axRef = existingEntry?.axRef ?? controller.axEventHandler.ruleReevaluation
+                    .axWindowRefProvider(token)
+                {
                     resolvedAnyTarget = true
                     tokensToReevaluate.insert(token)
                     liveWindowsByToken[token] = axRef
@@ -429,7 +476,7 @@ extension WindowRuleReevaluation {
 
     private func batchedWindowServerInfo(
         for tokens: Set<WindowToken>
-    ) async -> [WindowToken: WindowServerInfo]? {
+    ) async -> [WindowToken: Evidence]? {
         let windowIds = Set(tokens.compactMap { UInt32(exactly: $0.windowId) })
         guard !windowIds.isEmpty else { return nil }
         let infoByWindowId: [UInt32: WindowServerInfo]
@@ -445,12 +492,7 @@ extension WindowRuleReevaluation {
             else {
                 return
             }
-            result[token] = info
+            result[token] = Evidence(windowInfo: info)
         }
-    }
-
-    private func resolveAXWindowRef(for token: WindowToken) -> AXWindowRef? {
-        controller.workspaceManager.entry(for: token)?.axRef
-            ?? controller.axEventHandler.ruleReevaluation.axWindowRefProvider(token)
     }
 }

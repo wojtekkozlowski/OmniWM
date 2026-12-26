@@ -28,6 +28,7 @@ final class NiriLayoutEngine {
     var states: [WorkspaceDescriptor.ID: NiriWorkspaceState] = [:]
 
     var layoutPool = LayoutResult(frames: [:], hiddenHandles: [:])
+    var preparedColumnPool: [NiriPreparedLayoutColumn] = []
 
     private(set) var axisSolveConfigurationRevision: UInt64 = 0
 

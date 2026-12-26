@@ -4,6 +4,7 @@
 import AppKit
 import Foundation
 import OmniWMAutomation
+import OmniWMExternalClaims
 import OmniWMIPC
 
 @MainActor
@@ -11,6 +12,7 @@ final class IPCQueryRouter {
     let controller: WMController
     private let appVersion: String?
     private let sessionToken: String
+    var windowBoundsProvider: ([UInt32]) -> [UInt32: CGRect] = { SkyLight.shared.getWindowBounds($0) }
     var windowOrderedInProvider: (UInt32) -> Bool? = { SkyLight.shared.isWindowOrderedIn($0) }
 
     init(
@@ -189,7 +191,8 @@ final class IPCQueryRouter {
             controller: controller,
             sessionToken: sessionToken,
             request: request,
-            windowOrderedInProvider: windowOrderedInProvider
+            windowOrderedInProvider: windowOrderedInProvider,
+            windowBoundsProvider: windowBoundsProvider
         ).result()
     }
 
@@ -205,13 +208,22 @@ final class IPCQueryRouter {
         let fieldSet = IPCQuerySelection.requestedFieldSet(from: request)
         let currentMonitorId = controller.workspaceManager.interactionMonitorId ?? controller.monitorForInteraction()?
             .id
-        let displays = Monitor.sortedByPosition(controller.workspaceManager.monitors)
+        var displays = Monitor.sortedByPosition(controller.workspaceManager.monitors)
             .filter { monitor in
                 matchesDisplayQuery(monitor, selectors: request.selectors, currentMonitorId: currentMonitorId)
             }
             .map { monitor in
                 displaySnapshot(from: monitor, currentMonitorId: currentMonitorId, fields: fieldSet)
             }
+        if request.selectors.managed != true, let claims = controller.serviceLifecycleManager.externalClaims {
+            for monitor in Monitor.sortedByPosition(claims.claimedMonitors)
+                where matchesDisplayQuery(monitor, selectors: request.selectors, currentMonitorId: currentMonitorId)
+            {
+                displays.append(displaySnapshot(
+                    from: monitor, currentMonitorId: nil, fields: fieldSet, externallyClaimed: true
+                ))
+            }
+        }
 
         return IPCDisplaysQueryResult(displays: displays)
     }
@@ -269,6 +281,28 @@ final class IPCQueryRouter {
 }
 
 extension IPCQueryRouter {
+    func externalClaimsResult() -> IPCExternalClaimsQueryResult {
+        let claims = controller.serviceLifecycleManager.externalClaims
+        let report = claims?.inspection() ?? ClaimInspection()
+        return IPCExternalClaimsQueryResult(
+            protocolVersion: ClaimWire.version,
+            enabled: controller.settings.externalClaimsEnabled,
+            active: claims?.session != nil,
+            status: controller.externalClaimsStatus,
+            session: claims?.session?.id.uuidString,
+            revision: claims?.snapshot?.revision ?? 0,
+            claimedDisplays: claims?.claimedDisplayCount ?? 0,
+            heldWindows: claims?.heldWindowCount ?? 0,
+            boundWindowClaimCount: report.boundWindows,
+            producers: claims?.snapshot?.producers.map(IPCExternalClaimsProducer.init) ?? [],
+            requestedDisplays: report.requestedDisplays.map(IPCExternalClaimsDisplay.init),
+            effectiveDisplays: report.effectiveDisplays.map(IPCExternalClaimsDisplay.init),
+            refusedMainDisplays: report.refusedMainDisplays.map(IPCExternalClaimsDisplay.init),
+            reservations: report.reservations.map(IPCExternalClaimsReservation.init),
+            notYetBoundWindows: report.unboundWindows.map(IPCExternalClaimsWindow.init)
+        )
+    }
+
     func inactiveDimmingResult() -> IPCInactiveDimmingQueryResult {
         let dimming = controller.settings.borders.inactiveWindowDimming
         return IPCInactiveDimmingQueryResult(
@@ -363,9 +397,10 @@ extension IPCQueryRouter {
     private func displaySnapshot(
         from monitor: Monitor,
         currentMonitorId: Monitor.ID?,
-        fields: Set<String>?
+        fields: Set<String>?,
+        externallyClaimed: Bool = false
     ) -> IPCDisplayQuerySnapshot {
-        let activeWorkspace = controller.workspaceManager.activeWorkspace(on: monitor.id)
+        let activeWorkspace = externallyClaimed ? nil : controller.workspaceManager.activeWorkspace(on: monitor.id)
         let gaps = controller.settings.gaps.resolved(for: monitor)
         return IPCDisplayQuerySnapshot(
             id: IPCQuerySelection.include("id", in: fields) ? IPCDisplayRef.identifier(monitor.id) : nil,
@@ -398,7 +433,8 @@ extension IPCQueryRouter {
             barFrames: IPCQuerySelection.include("bar-frames", in: fields)
                 ? controller.workspaceBarManager.visibleBarFrames(on: monitor.id).map(IPCRect.init) : nil,
             reservedInsets: IPCQuerySelection.include("reserved-insets", in: fields)
-                ? controller.workspaceBarReservedInsets(for: monitor).ipcInsets : nil
+                ? controller.workspaceBarReservedInsets(for: monitor).ipcInsets : nil,
+            externallyClaimed: IPCQuerySelection.include("externally-claimed", in: fields) ? externallyClaimed : nil
         )
     }
 

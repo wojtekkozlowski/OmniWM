@@ -71,20 +71,20 @@ struct NiriLayoutViewport {
     private let area: WorkingAreaContext
     private let orientation: Monitor.Orientation
     private let workspaceOffset: CGFloat
-    private let viewPositions: [CGFloat]
+    private let settledViewPosition: CGFloat?
     private let revealMargin: CGFloat
 
     init(
         area: WorkingAreaContext,
         orientation: Monitor.Orientation,
         workspaceOffset: CGFloat,
-        viewPositions: [CGFloat],
+        settledViewPosition: CGFloat? = nil,
         revealMargin: CGFloat
     ) {
         self.area = area
         self.orientation = orientation
         self.workspaceOffset = workspaceOffset
-        self.viewPositions = viewPositions
+        self.settledViewPosition = settledViewPosition
         self.revealMargin = revealMargin
     }
 
@@ -111,7 +111,7 @@ struct NiriLayoutViewport {
             monitor: hiddenPlacementMonitor, pictures: edgePictures
         )
         let sampled = bottom?.state ?? sampledContainerVisibilityState(
-            canonicalRect: canonicalContainerRect, renderOffset: column.renderOffset,
+            rects: (visibilityRect, canonicalContainerRect), renderOffset: column.renderOffset,
             fallback: selection.index == 0 ? .minimum : .maximum,
             hiddenPlacementMonitor: hiddenPlacementMonitor, hiddenPlacementMonitors: hiddenPlacementMonitors
         )
@@ -225,36 +225,24 @@ struct NiriLayoutViewport {
         return nil
     }
 
-    func sampledContainerVisibilityState(
-        canonicalRect: CGRect,
-        renderOffset: CGPoint,
+    private func sampledContainerVisibilityState(
+        rects: (visible: CGRect, canonical: CGRect), renderOffset: CGPoint,
         fallback: AxisHideEdge,
         hiddenPlacementMonitor: HiddenPlacementMonitorContext?,
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext]
     ) -> ContainerVisibilityState {
-        var settledHidden: ContainerVisibilityState?
-        for viewPosition in viewPositions {
-            let sampleRect = area.visibleRenderedContainerRect(
-                canonicalRect: canonicalRect,
-                viewPosition: viewPosition,
-                workspaceOffset: workspaceOffset,
-                renderOffset: renderOffset,
-                orientation: orientation
-            )
-            let sampleState = containerVisibilityState(
-                for: sampleRect,
-                fallback: fallback,
-                hiddenPlacementMonitor: hiddenPlacementMonitor,
+        func visibility(_ rect: CGRect) -> ContainerVisibilityState {
+            containerVisibilityState(
+                for: rect, fallback: fallback, hiddenPlacementMonitor: hiddenPlacementMonitor,
                 hiddenPlacementMonitors: hiddenPlacementMonitors
             )
-            if case .visible = sampleState {
-                return .visible
-            }
-            if settledHidden == nil {
-                settledHidden = sampleState
-            }
         }
-        return settledHidden ?? .hidden(fallback)
+        let current = visibility(rects.visible)
+        guard case .hidden = current, let settledViewPosition else { return current }
+        return visibility(area.visibleRenderedContainerRect(
+            canonicalRect: rects.canonical, viewPosition: settledViewPosition,
+            workspaceOffset: workspaceOffset, renderOffset: renderOffset, orientation: orientation
+        ))
     }
 
     private func containerVisibilityState(
@@ -334,24 +322,50 @@ struct NiriContainerLayoutFrames {
     let viewFrame: CGRect
     let scale: CGFloat
     let orientation: Monitor.Orientation
+    let topBarReserve: CGFloat
 
     init(
         canonicalRect: CGRect,
         renderedRect: CGRect,
-        tabOffset: CGFloat,
+        tabInset: (edge: TabRailPosition, thickness: CGFloat),
         layoutFrames: NiriLayoutFrames
     ) {
         self.canonicalRect = canonicalRect
         self.renderedRect = renderedRect
-        contentRect = CGRect(
-            x: canonicalRect.origin.x + tabOffset,
-            y: canonicalRect.origin.y,
-            width: max(0, canonicalRect.width - tabOffset),
-            height: canonicalRect.height
-        )
+        contentRect = switch tabInset.edge {
+        case .left:
+            CGRect(
+                x: canonicalRect.origin.x + tabInset.thickness,
+                y: canonicalRect.origin.y,
+                width: max(0, canonicalRect.width - tabInset.thickness),
+                height: canonicalRect.height
+            )
+        case .top:
+            CGRect(
+                x: canonicalRect.origin.x,
+                y: canonicalRect.origin.y,
+                width: canonicalRect.width,
+                height: max(0, canonicalRect.height - tabInset.thickness)
+            )
+        }
+        topBarReserve = tabInset.edge == .top ? tabInset.thickness : 0
         viewFrame = layoutFrames.viewFrame
         scale = layoutFrames.scale
         orientation = layoutFrames.orientation
+    }
+
+    var renderedClampRect: CGRect {
+        Self.belowTopBar(renderedRect, reserve: topBarReserve)
+    }
+
+    static func belowTopBar(_ rect: CGRect, reserve: CGFloat) -> CGRect {
+        guard reserve > 0 else { return rect }
+        return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(0, rect.height - reserve))
+    }
+
+    func tabbedSecondaryStart(_ start: CGFloat, span: CGFloat, gap: CGFloat) -> CGFloat {
+        guard topBarReserve > 0, orientation == .horizontal else { return start }
+        return min(start, contentRect.maxY - gap - span)
     }
 
     func secondaryAxis(gap: CGFloat, isTabbed: Bool) -> NiriAxisLayout {

@@ -49,6 +49,8 @@ The palette opens with only its search field, except in Launcher and Files. Typi
 - In Files, `Cmd + Y` toggles the selected file's preview. `Space` opens or closes Quick Look once results are focused, for example after pressing `Down`.
 - `Escape` closes an open file preview first, or dismisses the palette when no preview is open.
 
+When the palette opens or expands under the pointer, the cursor and hover highlight stay hidden until you move the pointer. Return activates the keyboard selection. You can still click a row without moving first.
+
 Windows from macOS-hidden apps remain searchable and carry a **Hidden** badge; selecting one unhides its app and focuses that exact window. In Menu mode, results always show keyboard shortcuts when available.
 
 ## Window marks
@@ -58,6 +60,8 @@ In Windows mode, **Mark selected window** (`Control + Option + Shift + M`) names
 ## OmniWM commands
 
 Commands mode lists OmniWM actions by category, including actions without a shortcut. Each row shows the layout it supports and its current shortcut, or **Unassigned** / **No shortcut** when none is available. Type to search across command names, related terms, and shortcuts; results then appear in relevance order without category headings.
+
+You can skip letters or words in a command name. For example, `center column` finds **Center Focused Column**. These matches appear after direct matches for the text you typed.
 
 **Rename Workspace** renames the active workspace when it's one of your configured workspaces: it opens the workspace bar's rename field, or a small dialog when no bar is shown. Workspaces Overview creates on the fly can't be renamed.
 
@@ -80,6 +84,16 @@ App discovery combines macOS's registered app catalog with standard app folders,
 `Enter` opens an app or runs a saved entry. A running app focuses its recent managed window. Saved entries offer Edit and Remove in their context menu. The existing `applications` IPC mode name still opens Launcher.
 
 For declarative entries and execution defaults, see the [Launcher settings reference](/config/settings-reference/#launcher).
+
+### Application actions
+
+Select an app in Launcher or unified search and press `Cmd + K`. In unified search, you can also select an open window and press `Cmd + K` for its app's actions. `Return` on the window itself still focuses that window.
+
+Type to filter actions, move with the result keys, then press `Return` or click an action. `Escape` or `Cmd + K` takes you back to the same search and selection.
+
+You can open the app, show it in Finder, copy the app itself, or copy its path, name or bundle identifier when available. Running apps also offer **Hide**, **Quit** and **Restart**. OmniWM excludes itself and protected system apps from these controls. Restart asks the app to quit normally. OmniWM reopens it when macOS reports that the selected app has exited. If it stays open for 30 seconds, the restart request expires.
+
+To change the shortcut, edit **Application Actions** in **Settings > Keyboard Shortcuts > Command Palette**.
 
 ## Files
 
@@ -105,4 +119,4 @@ History is deduplicated — copying identical content again updates the existing
 
 ## Menu Anywhere
 
-`Control + Option + M` opens the frontmost app's menus at your cursor. Available items depend on what the app exposes through macOS Accessibility.
+`Control + Option + M` opens the frontmost app's menus at your cursor. Available items depend on what the app exposes through macOS Accessibility. Use `Up` and `Down` to move through the items. Menu Anywhere also uses your [palette shortcuts](#palette-shortcuts) for **Next result** and **Previous result**. Changing either shortcut affects both menus and the palette. The native arrow keys still work if you clear these shortcuts.

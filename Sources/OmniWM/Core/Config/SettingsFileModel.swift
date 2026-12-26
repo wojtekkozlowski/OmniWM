@@ -47,10 +47,13 @@ struct SettingsFileModel: Codable, Equatable {
         var defaultLayoutType: LayoutType
         var preventSleepEnabled: Bool
         var updateChecksEnabled: Bool
+        var tileSettingsWindow: Bool?
         var ipcEnabled: Bool
+        var externalClaimsEnabled: Bool?
         var animationsEnabled: Bool
         var animationSpeed: Double?
         var slideWorkspaceSwitches: Bool?
+        var workspaceSlideDirection: WorkspaceSlideDirection?
         var focusBorderFadeIn: Bool?
         var focusBorderFadeInDuration: Double?
         var pausePalettePasteDuringSecureInput: Bool?
@@ -67,6 +70,7 @@ struct SettingsFileModel: Codable, Equatable {
     struct Appearance: Codable, Equatable {
         var tabRailAppIcons: Bool
         var tabRailMode: TabRailMode
+        var tabRailPosition: TabRailPosition
     }
 }
 
@@ -79,10 +83,13 @@ extension SettingsFileModel.General {
             defaultLayoutType: export.defaultLayoutType,
             preventSleepEnabled: export.preventSleepEnabled,
             updateChecksEnabled: export.updateChecksEnabled,
+            tileSettingsWindow: export.tileSettingsWindow,
             ipcEnabled: export.ipcEnabled,
+            externalClaimsEnabled: export.externalClaimsEnabled,
             animationsEnabled: export.animationsEnabled,
             animationSpeed: AnimationSpeed.normalized(export.animationSpeed),
             slideWorkspaceSwitches: export.slideWorkspaceSwitches,
+            workspaceSlideDirection: export.workspaceSlideDirection,
             focusBorderFadeIn: export.focusBorderFadeIn,
             focusBorderFadeInDuration: FocusBorderFadeDuration.normalized(export.focusBorderFadeInDuration),
             pausePalettePasteDuringSecureInput: export.pausePalettePasteDuringSecureInput,
@@ -94,6 +101,9 @@ extension SettingsFileModel.General {
     }
 
     func applyWorkspaceBehavior(to export: inout SettingsExport) {
+        export.tileSettingsWindow = tileSettingsWindow ?? false
+        export.externalClaimsEnabled = externalClaimsEnabled ?? SettingsStore.defaultExport.externalClaimsEnabled
+        export.workspaceSlideDirection = workspaceSlideDirection ?? .swipe
         export.workspaceAutoBackAndForth = workspaceAutoBackAndForth ?? false
         export.workspaceSwitchWrapAround = workspaceSwitchWrapAround ?? true
         export.restoreReopenedAppWindows = restoreReopenedAppWindows ?? false
@@ -109,11 +119,13 @@ extension SettingsFileModel.Appearance {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         tabRailAppIcons = try container.decodeIfPresent(Bool.self, forKey: .tabRailAppIcons) ?? false
         tabRailMode = try container.decodeIfPresent(TabRailMode.self, forKey: .tabRailMode) ?? .reserved
+        tabRailPosition = try container.decodeIfPresent(TabRailPosition.self, forKey: .tabRailPosition) ?? .left
     }
 
     func apply(to export: inout SettingsExport) {
         export.tabRailAppIcons = tabRailAppIcons
         export.tabRailMode = tabRailMode
+        export.tabRailPosition = tabRailPosition
     }
 }
 
@@ -201,7 +213,8 @@ extension SettingsFileModel {
         scratchpads = export.scratchpads
         appearance = Appearance(
             tabRailAppIcons: export.tabRailAppIcons,
-            tabRailMode: export.tabRailMode
+            tabRailMode: export.tabRailMode,
+            tabRailPosition: export.tabRailPosition
         )
         hotkeys = export.hotkeyBindings
         workspaces = export.workspaceConfigurations
@@ -314,6 +327,9 @@ extension SettingsFileModel {
         statusBar.showIcon = statusBar.showIcon ?? true
         statusBar.showLayout = statusBar.showLayout ?? false
         statusBar.enabled = statusBar.enabled ?? true
+        statusBar.pillStyle = statusBar.pillStyle ?? false
+        statusBar.showAllMonitors = statusBar.showAllMonitors ?? false
+        statusBar.showStateBadges = statusBar.showStateBadges ?? true
         return statusBar
     }
 
@@ -333,6 +349,7 @@ extension SettingsFileModel {
         gestures.windowGestureSensitivity = gestures.windowGestureSensitivity ?? SettingsExport.Gestures
             .defaultResizeSensitivity
         gestures.dwindleGroupDragAcrossDisplays = gestures.dwindleGroupDragAcrossDisplays ?? .group
+        gestures.mouseMoveModifier = gestures.mouseMoveModifier ?? .off
         gestures.mouseResizeModifier = gestures.mouseResizeModifier ?? .off
         return gestures
     }

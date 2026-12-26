@@ -18,7 +18,7 @@ The app is self-signed rather than notarized. The script downloads it with `curl
 
 - **First frame:** a scroll's spring clock started when the command was handled, so the first frame landed far along the curve. It now starts at the first display tick.
 - **Backward hops:** frames sampled between display ticks no longer land behind the previous tick.
-- **Accessibility writes:** position-only frames stop carrying size writes and readbacks, and Enhanced UI stays off across a motion rather than toggling for every batch.
+- **Accessibility writes:** position-only frames stop carrying size writes and readbacks.
 - **Overlay:** viewport scrolls, window closes and column swaps are drawn from captured window images in one layer, so all columns move together however slowly their apps respond. It needs Screen Recording, and motions fall back to the path above without it.
 - **Neighbouring displays:** when a column would hang over an edge that touches another display, the focused column aligns with that edge, so no window has to be hidden and no empty area opens.
 

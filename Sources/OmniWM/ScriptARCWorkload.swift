@@ -44,13 +44,13 @@ final class ScriptARCFixture {
 
     init(
         directory: URL, snapshotRows: Int? = nil, ownedWindowRegistry: OwnedWindowRegistry = .shared,
-        diagnosticFileURL: URL? = nil, nativeRowsPerWorkspace: Int? = nil,
+        diagnosticFileURL: URL? = nil, nativeRowsPerWorkspace: Int? = nil, deferRuntimeSaves: Bool = false,
         recipeStore: FlexRecipeStore? = nil,
         timerSleep: @escaping ConfigScriptTimerSleep = { try await Task.sleep(for: $0) }
     ) throws {
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(directory: directory, startWatching: false, deferSaves: false),
-            runtimeState: RuntimeStateStore(directory: directory, deferSaves: false),
+            runtimeState: RuntimeStateStore(directory: directory, deferSaves: deferRuntimeSaves),
             autosaveEnabled: false
         )
         settings.animationsEnabled = false
@@ -281,9 +281,10 @@ extension ScriptARCFixture {
         _ controller: WMController, base: WindowToken, snapshotRows: Int?, nativeRowsPerWorkspace: Int?
     ) throws {
         let frame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let fixtureDisplayId = CGDirectDisplayID(Int32.max)
         let monitor = Monitor(
-            id: .init(displayId: 1),
-            displayId: 1,
+            id: .init(displayId: fixtureDisplayId),
+            displayId: fixtureDisplayId,
             frame: frame,
             visibleFrame: frame,
             hasNotch: false,

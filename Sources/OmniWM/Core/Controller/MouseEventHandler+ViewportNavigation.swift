@@ -53,7 +53,7 @@ extension MouseEventHandler {
         }
         state.viewportGestureSessionID = gestureSessionID
 
-        driver.updateGesture(
+        let moved = driver.updateGesture(
             in: wsId,
             delta: Double(delta),
             timestamp: timestamp,
@@ -61,6 +61,11 @@ extension MouseEventHandler {
             viewportWidth: Double(viewportSpan)
         )
         controller.layoutRefreshController.startScrollAnimation(for: wsId, forGesture: true)
+        if moved, state.viewportGestureSessionID == gestureSessionID,
+           !controller.niriLayoutHandler.applyTrackpadMovement(in: wsId, engine: engine, monitor: monitor)
+        {
+            driver.deferTrackpadLayout(in: wsId, sessionID: gestureSessionID)
+        }
     }
 
     func resolveScrollContext(at location: CGPoint) -> ScrollContext? {
@@ -119,11 +124,16 @@ extension MouseEventHandler {
     ) {
         guard let controller else { return }
         guard !controller.hasFrontmostOwnedWindow else { return }
-        guard controller.workspaceManager.selectedManagedToken != window.token else { return }
+        let pending = controller.workspaceManager.pendingFocusedToken
+        if controller.workspaceManager.selectedManagedToken == window.token {
+            guard let pending, pending != window.token else { return }
+        } else if pending == window.token, controller.intentLedger.activeManagedRequest?.origin == .viewportGesture {
+            return
+        }
         let animatesViewport = controller.workspaceManager.animationDriver.hasMotion(in: workspaceId)
         controller.focusWindow(
             window.token,
-            origin: .pointerHover,
+            origin: .viewportGesture,
             raisesWindow: !animatesViewport,
             defersRetryRaise: animatesViewport,
             gestureLandingOrientation: animatesViewport ? orientation : nil

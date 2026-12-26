@@ -149,6 +149,10 @@ enum ShellAction: Equatable, Sendable {
     ]
 
     init?(_ text: String) {
+        if text == ShellRequest.statusMenuCommand {
+            self = .wm(.statusMenu)
+            return
+        }
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         if words.count == 3, words[0] == "shell", words[1] == "toggle" {
             self = .toggle(widget: words[2])
@@ -388,6 +392,8 @@ final class ShellWidgetHost {
     let latestData = ShellLatestWidgetData()
     var outbox: ShellWidgetOutbox?
     var bars: [ShellBarKey: ShellBarData] = [:]
+    var displayScaleRevision: UInt64?
+    var displayScales: [Monitor.ID: CGFloat] = [:]
     var hasBarComponentPackages = false
     var barShaderViews: [ShellBarKey: ShellBarShaderView] = [:]
     var desiredIslands: [DesiredIslandSurface] = []

@@ -20,12 +20,14 @@ final class SurfaceReconciler {
     private(set) var pendingReconcileScope: ReconcileScope?
     var overlayOrderCheckTask: Task<Void, Never>?
     var pendingOverlaySelection: WindowToken?
+    private(set) var pendingStatusBarBadgeRefresh = false
     private var pendingWorkspaceBorderFadeToken: WindowToken?
     private var pendingWorkspaceBorderFadeWorkspaceId: WorkspaceDescriptor.ID?
     var settledBorderBounds: SettledBorderBounds?
     var frameRegistrationsAvailableForTesting: Bool?
     fileprivate let borderApplier: BorderSurfaceApplier
     private let parkingEdgeMaskManager = ParkingEdgeMaskManager()
+    private let statusBarSettings: StatusBarSettings
     private let applyTabRails: TabRailApply
     private let applyNativeFullscreenPlaceholders: NativeFullscreenPlaceholderApply
     let overlaysBelow: @MainActor (CGWindowID, CGWindowID?, CGWindowID?) -> (ring: Bool, rail: Bool)?
@@ -64,6 +66,7 @@ final class SurfaceReconciler {
     ) {
         self.controller = controller
         self.borderApplier = borderApplier
+        statusBarSettings = controller.settings.statusBar
         self.applyTabRails = applyTabRails
         self.applyNativeFullscreenPlaceholders = applyNativeFullscreenPlaceholders
         self.overlaysBelow = overlaysBelow
@@ -113,17 +116,22 @@ final class SurfaceReconciler {
     func reconcileNow() {
         let scope = pendingReconcileScope ?? .fullScene
         let forceOrdering = forceOrderingOnNextReconcile
+        let refreshStatusBarBadges = pendingStatusBarBadgeRefresh
         reconcileScheduled = false
         forceOrderingOnNextReconcile = false
         pendingReconcileScope = nil
+        pendingStatusBarBadgeRefresh = false
         switch scope {
         case .barsOnly:
             runBarsReconcile()
         case .borderOnly:
             runBorderReconcile(forceOrdering: forceOrdering)
+            if refreshStatusBarBadges, let controller, controller.statusBarShowsWorkspaceBadges {
+                controller.refreshStatusBar()
+            }
         case .bordersAndBars:
             runBorderReconcile(forceOrdering: forceOrdering)
-            runBarsReconcile()
+            runBarsReconcile(refreshStatusBarBadges: refreshStatusBarBadges)
         case .fullScene:
             runFullReconcile(forceOrdering: forceOrdering)
         }
@@ -221,7 +229,9 @@ final class SurfaceReconciler {
         guard reconcileScheduled else { return }
         reconcileNow()
     }
+}
 
+extension SurfaceReconciler {
     private func runFullReconcile(forceOrdering: Bool) {
         BorderOpMetricsRecorder.shared.noteFullScenePass()
         guard let controller else { return }
@@ -341,12 +351,14 @@ extension SurfaceReconciler {
         scheduleReconcile(.bordersAndBars)
     }
 
-    fileprivate func runBarsReconcile() {
+    fileprivate func runBarsReconcile(refreshStatusBarBadges: Bool = false) {
         guard let controller else { return }
         let world = WorldView(controller: controller)
         let bars = world.hasStartedServices ? world.barSurfaces() : []
         controller.workspaceBarManager.apply(bars)
-        controller.publishWorkspaceBarDataChanges(from: appliedScene.bars, to: bars)
+        controller.publishWorkspaceBarDataChanges(
+            from: appliedScene.bars, to: bars, refreshStatusBarBadges: refreshStatusBarBadges
+        )
         appliedScene.bars = bars
     }
 }
@@ -443,6 +455,7 @@ extension SurfaceReconciler {
         reconcileScheduled = false
         forceOrderingOnNextReconcile = false
         pendingReconcileScope = nil
+        pendingStatusBarBadgeRefresh = false
         restoreInactiveDimming()
         cleanupBorder()
         parkingEdgeMaskManager.removeAll()
@@ -468,10 +481,16 @@ extension SurfaceReconciler {
         case .border:
             noteBorderChanged()
         case .layoutEdge:
-            let needsFullScene = !appliedScene.tabRails.isEmpty
-                || controller?.hasNiriColumnSummaryConsumers == true
-            scheduleReconcile(needsFullScene ? .fullScene : .borderOnly)
+            noteLayoutEdgeChanged(refreshBadges: true)
         }
+    }
+
+    func noteLayoutEdgeChanged(refreshBadges: Bool) {
+        let needsFullScene = !appliedScene.tabRails.isEmpty || controller?.hasNiriColumnSummaryConsumers == true
+        if refreshBadges, !needsFullScene, statusBarSettings.workspaceBadgesEnabled {
+            pendingStatusBarBadgeRefresh = true
+        }
+        scheduleReconcile(needsFullScene ? .fullScene : .borderOnly)
     }
 
     func reapplyParkingEdgeMasks() {

@@ -9,6 +9,7 @@ struct LayoutResult {
     var frames: [WindowToken: CGRect]
     var hiddenHandles: [WindowToken: HideSide]
     var edgeHiddenFrames: [WindowToken: CGRect] = [:]
+    var parksFullWidthNeighbors = false
 }
 
 struct NiriContainerPlacement {
@@ -97,18 +98,20 @@ extension NiriLayoutEngine {
         workspaceId: WorkspaceDescriptor.ID,
         geometry: NiriLayoutGeometry,
         animationTime: TimeInterval? = nil,
+        fitSpans: Bool = false,
         hiddenPlacementMonitor: HiddenPlacementMonitorContext? = nil,
         hiddenPlacementMonitors: [HiddenPlacementMonitorContext] = [],
         viewOffsetOverride: CGFloat? = nil,
         settledVisibilityOffset: CGFloat? = nil,
         isSettled: Bool = false,
-        tucksStationaryEdges: Bool = false,
+        edgeTuck: NiriEdgeTuck = .settledOnly,
         excludedTokens: Set<WindowToken>? = nil,
         edgePictures: NiriEdgePictureState = .none,
         recordsPresentationGeometry: Bool = false,
         projection: consuming [NiriProjectedColumn]? = nil
     ) {
         result.edgeHiddenFrames.removeAll(keepingCapacity: true)
+        result.parksFullWidthNeighbors = false
         if let excludedTokens, !previewsLayout { setProjectionExclusions(excludedTokens, in: workspaceId) }
         let excludedTokens = projectionExclusions(in: workspaceId)
         let projectedColumns = (consume projection) ?? projectedColumns(in: workspaceId)
@@ -130,7 +133,7 @@ extension NiriLayoutEngine {
             )
             applyEdgePeekCaps(in: workspaceId, workingFrame: context.area.workingFrame, gap: context.primaryGap)
         }
-        if animationTime == nil, !previewsLayout {
+        if animationTime == nil || fitSpans, !previewsLayout {
             reconcilePrimarySpanFit(
                 in: workspaceId,
                 workingFrame: context.area.workingFrame,
@@ -153,7 +156,7 @@ extension NiriLayoutEngine {
             sampling: NiriViewportSampling(
                 viewOffset: viewOffsetOverride ?? state.viewOffset,
                 settledVisibilityOffset: settledVisibilityOffset,
-                isSettled: isSettled, tucksStationaryEdges: tucksStationaryEdges
+                isSettled: isSettled, edgeTuck: edgeTuck
             ),
             result: &result
         )
@@ -161,54 +164,72 @@ extension NiriLayoutEngine {
 
     func prepareLayoutColumns(
         _ projectedColumns: [NiriProjectedColumn],
-        area: WorkingAreaContext,
-        primaryGap: CGFloat,
-        time: TimeInterval,
-        orientation: Monitor.Orientation
-    ) -> [NiriPreparedLayoutColumn] {
+        context: borrowing NiriCalculationContext,
+        into columns: inout [NiriPreparedLayoutColumn]
+    ) {
         for projectedColumn in projectedColumns {
-            switch orientation {
+            switch context.orientation {
             case .horizontal:
                 guard projectedColumn.column.cachedWidth <= 0,
-                      projectedColumn.windows.count == projectedColumn.column.windowNodes.count
+                      projectedColumn.windows.count == projectedColumn.column.windowNodeCount
                 else { continue }
                 projectedColumn.column.resolveAndCacheWidth(
-                    workingAreaWidth: area.workingFrame.width,
-                    gaps: primaryGap,
+                    workingAreaWidth: context.area.workingFrame.width,
+                    gaps: context.primaryGap,
                     contentInset: projectedColumn.windows.count > 1
                         ? tabContentInset(for: projectedColumn.column)
                         : 0
                 )
             case .vertical:
-                guard projectedColumn.column.cachedHeight <= 0,
-                      projectedColumn.windows.count == projectedColumn.column.windowNodes.count
-                else { continue }
-                projectedColumn.column.resolveAndCacheHeight(
-                    workingAreaHeight: area.workingFrame.height,
-                    gaps: primaryGap
-                )
+                prepareColumnHeight(projectedColumn, context: context)
             }
         }
 
-        var columns: [NiriPreparedLayoutColumn] = []
+        columns.removeAll(keepingCapacity: true)
         columns.reserveCapacity(projectedColumns.count)
+        let usesTopBarHeight = context.orientation == .vertical && renderStyle.tabIndicatorEdge == .top
         var runningPos: CGFloat = 0
         for projectedColumn in projectedColumns {
             let span = projectedPrimarySpan(
                 for: projectedColumn,
-                workingFrame: area.workingFrame,
-                gap: primaryGap,
-                orientation: orientation
+                workingFrame: context.area.workingFrame,
+                gap: context.primaryGap,
+                orientation: context.orientation
             )
+            if usesTopBarHeight, projectedColumn.windows.count == 1, projectedColumn.column.isTabbed,
+               projectedColumn.column.liveSlotSpan == nil, projectedColumn.column.cachedHeight != span
+            {
+                projectedColumn.column.cachedHeight = span
+            }
             columns.append(NiriPreparedLayoutColumn(
                 span: span,
-                renderOffset: projectedColumn.column.renderOffset(at: time),
+                renderOffset: projectedColumn.column.renderOffset(at: context.time),
                 position: runningPos
             ))
-            runningPos += span + primaryGap
+            runningPos += span + context.primaryGap
         }
+    }
 
-        return columns
+    private func prepareColumnHeight(
+        _ projected: borrowing NiriProjectedColumn,
+        context: borrowing NiriCalculationContext
+    ) {
+        let column = projected.column
+        if column.cachedHeight <= 0 {
+            guard projected.windows.count == column.windowNodeCount else { return }
+            column.resolveAndCacheHeight(
+                workingAreaHeight: context.area.workingFrame.height,
+                gaps: context.primaryGap,
+                contentInset: projected.windows.count > 1 ? tabHeightInset(for: column) : 0
+            )
+            return
+        }
+        guard renderStyle.tabIndicatorEdge == .top, column.isTabbed, projected.windows.count > 1,
+              column.targetHeight == nil, column.liveSlotSpan == nil else { return }
+        let minimum = projectedPrimaryBounds(
+            of: projected.windows, orientation: .vertical, contentInset: renderStyle.tabIndicatorWidth
+        ).min
+        if column.cachedHeight < minimum { column.cachedHeight = minimum }
     }
 
     func layoutContainer(
@@ -228,11 +249,10 @@ extension NiriLayoutEngine {
         guard !windows.isEmpty else { return }
 
         let isTabbed = container.isTabbed && windows.count > 1
-        let tabOffset = isTabbed ? renderStyle.tabIndicatorWidth : 0
         let containerFrames = NiriContainerLayoutFrames(
             canonicalRect: placement.canonicalRect,
             renderedRect: placement.renderedRect,
-            tabOffset: tabOffset,
+            tabInset: (renderStyle.tabIndicatorEdge, isTabbed ? renderStyle.tabIndicatorWidth : 0),
             layoutFrames: layoutFrames
         )
 
@@ -253,7 +273,7 @@ extension NiriLayoutEngine {
 
             let layout = containerFrames.windowLayout(
                 for: sizingMode,
-                position: pos,
+                position: isTabbed ? containerFrames.tabbedSecondaryStart(pos, span: span, gap: secondaryGap) : pos,
                 span: span,
                 layoutFrames: layoutFrames
             )

@@ -23,6 +23,201 @@ final class WorkspaceBarActionsTests: XCTestCase {
         let ws3: WorkspaceDescriptor.ID
     }
 
+    func testMoveAllWindowsExplainsAConflictWithoutMovingAnyWindows() throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let available = try addWindow(pid: 700_001, windowId: 1, to: fixture.ws1, fixture: fixture)
+        let minimized = try addWindow(pid: 700_002, windowId: 2, to: fixture.ws1, fixture: fixture)
+        XCTAssertTrue(manager.setWindowMinimized(true, token: minimized.id))
+        let bounds = NSScreen.screens.reduce(CGRect.zero) { $0.union($1.frame) }
+        controller.currentMouseLocation = {
+            CGPoint(x: bounds.maxX + bounds.width, y: bounds.minY - bounds.height)
+        }
+        let notice = controller.commandHandler.scriptNotice
+        defer { notice.dismissalTimer?.fire() }
+        XCTAssertNil(notice.text)
+
+        controller.performWorkspaceBarMenuAction(
+            .moveAllWindows(from: fixture.ws1, to: fixture.ws2), barMonitorId: fixture.mainMonitor.id
+        )
+
+        XCTAssertEqual(
+            notice.text,
+            "No windows moved. Check for hidden, minimized or full-screen windows and finish any drag."
+        )
+        XCTAssertNotNil(notice.dismissalTimer)
+        XCTAssertEqual(manager.workspace(for: available.id), fixture.ws1)
+        XCTAssertEqual(manager.workspace(for: minimized.id), fixture.ws1)
+        XCTAssertTrue(manager.entries(in: fixture.ws2).isEmpty)
+    }
+
+    func testShellLogoAndWorkspacesRouteWheelStepsToTheirDisplayWithoutANativeIcon() async throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let bar = controller.workspaceBarManager
+        bar.controller = controller
+        controller.settings.statusBar.enabled = false
+        controller.settings.hiddenBar.enabled = false
+        controller.settings.workspaceBar.hideEmptyWorkspaces = false
+        controller.settings.workspaces.switchWrapAround = false
+        let statusBar = try makeShellStatusBar(controller)
+        defer { statusBar.cleanup() }
+        let logo = try ShellRenderedWidget("omniwm")
+        let strip = try ShellRenderedWidget("workspaces")
+        let key = ShellBarKey(monitor: fixture.mainMonitor.id)
+        let data = ShellBarData(workspaces: [
+            ShellBarWorkspace(id: "1", name: "1", focused: true, windows: []),
+            ShellBarWorkspace(id: "2", name: "2", focused: false, windows: [])
+        ])
+        logo.render(data)
+        strip.render(data)
+        bar.connectWorkspaceScroll(to: logo.surface.view, widget: "omniwm", key: key)
+        bar.connectWorkspaceScroll(to: strip.surface.view, widget: "workspaces", key: key)
+        controller.statusBarController = statusBar
+        statusBar.setup()
+        XCTAssertNil(statusBar.statusButton)
+        XCTAssertTrue(manager.setInteractionMonitor(fixture.sideMonitor.id))
+        let actions = controller.userActionCount
+        let event = StatusWheelEvent()
+        event.y = -1
+        logo.surface.view.scrollWheel(with: event)
+        XCTAssertEqual(manager.activeWorkspace(on: key.monitor)?.id, fixture.ws2)
+        event.inverted = true
+        strip.surface.view.scrollWheel(with: event)
+        XCTAssertEqual(manager.activeWorkspace(on: key.monitor)?.id, fixture.ws1)
+        XCTAssertEqual(manager.activeWorkspace(on: fixture.sideMonitor.id)?.id, fixture.ws3)
+        XCTAssertEqual(controller.userActionCount, actions + 2)
+        event.inverted = false
+        event.precise = true
+        event.y = -niriWheelScrollTickAmount / 2
+        strip.surface.view.scrollWheel(with: event)
+        XCTAssertEqual(manager.activeWorkspace(on: key.monitor)?.id, fixture.ws1)
+        strip.surface.view.scrollWheel(with: event)
+        XCTAssertEqual(manager.activeWorkspace(on: key.monitor)?.id, fixture.ws2)
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+    }
+
+    private func makeShellStatusBar(_ controller: WMController) throws -> StatusBarController {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        return StatusBarController(
+            settings: controller.settings, controller: controller, hiddenBarController: controller.hiddenBarController,
+            statusItemDefaults: defaults, communityService: CommunityCatalogService()
+        )
+    }
+
+    func testShellWorkspaceWheelLeavesOtherInputAndWidgetActionsAlone() throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let bar = fixture.controller.workspaceBarManager
+        let key = ShellBarKey(monitor: fixture.mainMonitor.id)
+        let volume = try ShellRenderedWidget("volume")
+        volume.set("volume") { $0.number(40) }
+        volume.render(ShellBarData())
+        let surface = volume.surface
+        bar.connectWorkspaceScroll(to: surface.view, widget: "volume", key: key)
+        XCTAssertNil(surface.onWorkspaceScroll)
+        bar.connectWorkspaceScroll(
+            to: surface.view, widget: "omniwm", key: ShellBarKey(monitor: key.monitor, placement: .island)
+        )
+        XCTAssertNil(surface.onWorkspaceScroll)
+        surface.onWorkspaceScroll = { _, _ in
+            XCTFail("The widget's own scroll handler takes precedence")
+            return false
+        }
+        let center = CGPoint(x: surface.size.width / 2, y: surface.size.height / 2)
+        var event = ShellEvent(button: .none)
+        event.dy = -1
+        XCTAssertTrue(surface.scroll(at: center, event: event))
+        XCTAssertEqual(volume.actions.count, 1)
+
+        let logo = try ShellRenderedWidget("omniwm")
+        logo.render(ShellBarData())
+        var steps = [CGFloat]()
+        logo.surface.onWorkspaceScroll = { delta, _ in
+            steps.append(delta)
+            return true
+        }
+        event.phase = .changed
+        _ = logo.surface.scroll(at: .zero, event: event)
+        event.phase = nil
+        event.momentum = .changed
+        _ = logo.surface.scroll(at: .zero, event: event)
+        event.momentum = .none
+        event.option = true
+        _ = logo.surface.scroll(at: .zero, event: event)
+        event.option = false
+        event.dx = event.dy
+        _ = logo.surface.scroll(at: .zero, event: event)
+        XCTAssertTrue(steps.isEmpty)
+        event.dx = 0
+        XCTAssertTrue(logo.surface.scroll(at: .zero, event: event))
+        XCTAssertEqual(steps, [-event.dy])
+    }
+
+    func testStatusItemScrollOnlyCountsSuccessfulStepsAndClearsFocusOnEmptyWorkspaces() async throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let navigation = controller.workspaceNavigationHandler
+        controller.settings.workspaces.switchWrapAround = false
+        controller.settings.workspaceBar.hideEmptyWorkspaces = false
+        let first = try addWindow(pid: 700_093, windowId: 93, to: fixture.ws1, fixture: fixture)
+        try select(first, in: fixture.ws1, fixture: fixture)
+        XCTAssertNotNil(controller.focusWindow(first.id))
+        let actions = controller.userActionCount
+
+        XCTAssertFalse(navigation.scrollStatusItem(by: -1, on: fixture.mainMonitor.id))
+        XCTAssertEqual(controller.userActionCount, actions)
+        XCTAssertEqual(manager.selectedManagedToken, first.id)
+        XCTAssertEqual(controller.intentLedger.activeManagedRequest?.token, first.id)
+        XCTAssertTrue(navigation.scrollStatusItem(by: 1, on: fixture.mainMonitor.id))
+        XCTAssertEqual(controller.userActionCount, actions + 1)
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+
+        XCTAssertEqual(manager.activeWorkspace(on: fixture.mainMonitor.id)?.id, fixture.ws2)
+        XCTAssertNil(controller.intentLedger.activeManagedRequest)
+        XCTAssertNil(manager.nativeManagedFocusToken)
+        XCTAssertNil(manager.selectedManagedToken)
+        XCTAssertEqual(manager.lastFocusedToken(in: fixture.ws1), first.id)
+    }
+
+    func testStatusItemScrollDoesNotOverrideANewerFocusOnAnotherDisplay() async throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        let first = try addWindow(pid: 700_094, windowId: 94, to: fixture.ws1, fixture: fixture)
+        _ = try addWindow(pid: 700_095, windowId: 95, to: fixture.ws2, fixture: fixture)
+        let newer = try addWindow(pid: 700_096, windowId: 96, to: fixture.ws3, fixture: fixture)
+        try select(first, in: fixture.ws1, fixture: fixture)
+
+        XCTAssertTrue(controller.workspaceNavigationHandler.scrollStatusItem(by: 1, on: fixture.mainMonitor.id))
+        _ = controller.workspaceManager.setInteractionMonitor(fixture.sideMonitor.id)
+        XCTAssertNotNil(controller.focusWindow(newer.id))
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+
+        XCTAssertEqual(controller.workspaceManager.interactionMonitorId, fixture.sideMonitor.id)
+        XCTAssertEqual(controller.intentLedger.activeManagedRequest?.token, newer.id)
+    }
+
+    func testStatusItemScrollKeepsThePointerOverTheButtonWhenFocusChanges() async throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        controller.setMoveMouseToFocusedWindow(true)
+        let first = try addWindow(pid: 700_091, windowId: 91, to: fixture.ws1, fixture: fixture)
+        let second = try addWindow(pid: 700_092, windowId: 92, to: fixture.ws2, fixture: fixture)
+        try select(first, in: fixture.ws1, fixture: fixture)
+
+        XCTAssertTrue(controller.workspaceNavigationHandler.scrollStatusItem(by: 1, on: fixture.mainMonitor.id))
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+
+        let request = try XCTUnwrap(controller.intentLedger.activeManagedRequest)
+        XCTAssertEqual(request.token, second.id)
+        XCTAssertFalse(controller.intentLedger.allowsMouseToFocusedWarp(for: second.id))
+        XCTAssertEqual(controller.workspaceManager.activeWorkspace(on: fixture.sideMonitor.id)?.id, fixture.ws3)
+    }
+
     func testMenuMoveOfAnUnfocusedWindowHonorsTheFollowSettingWithoutWarping() async throws {
         for followsFocus in [false, true] {
             let fixture = try makeFixture(followsFocus: followsFocus)
@@ -53,6 +248,25 @@ final class WorkspaceBarActionsTests: XCTestCase {
                 XCTAssertEqual(manager.niriViewportState(for: fixture.ws1).selectedNodeId, focusedNode.id)
             }
         }
+    }
+
+    func testMovingAnInactiveWorkspaceIntoTheCurrentOneKeepsTheResidentFocused() async throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let manager = fixture.controller.workspaceManager
+        let resident = try addWindow(pid: 700_051, windowId: 51, to: fixture.ws1, fixture: fixture)
+        let moved = try addWindow(pid: 700_052, windowId: 52, to: fixture.ws2, fixture: fixture)
+        try select(resident, in: fixture.ws1, fixture: fixture)
+        let selection = manager.niriViewportState(for: fixture.ws1).selectedNodeId
+
+        fixture.controller.performWorkspaceBarMenuAction(
+            .moveAllWindows(from: fixture.ws2, to: fixture.ws1), barMonitorId: fixture.mainMonitor.id
+        )
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(fixture.controller)
+
+        XCTAssertEqual(manager.workspace(for: moved.id), fixture.ws1)
+        XCTAssertEqual(manager.selectedManagedToken, resident.id)
+        XCTAssertEqual(manager.niriViewportState(for: fixture.ws1).selectedNodeId, selection)
+        XCTAssertNil(fixture.controller.intentLedger.activeManagedRequest)
     }
 
     func testMenuMoveOfTheFocusedWindowRefocusesTheSourceWithoutWarping() async throws {
@@ -634,7 +848,7 @@ final class WorkspaceBarActionsTests: XCTestCase {
     }
 
     func testVisibleContainersReachEachBarOnlyWhileAWidgetReadsThem() async throws {
-        let fixture = try makeFixture(followsFocus: false)
+        let fixture = try makeFixture(followsFocus: false, mainScale: 2)
         let controller = fixture.controller
         let bars = controller.workspaceBarManager
         let settings = controller.settings
@@ -680,6 +894,8 @@ final class WorkspaceBarActionsTests: XCTestCase {
         XCTAssertFalse(defaultHost.demandsVisibleContainers)
         XCTAssertTrue(controller.setVisibleContainerCount(counts.upperBound - 1))
         var data = try barData()
+        XCTAssertEqual(data.main.scale, 2)
+        XCTAssertEqual(data.side.scale, 1)
         XCTAssertNil(data.main.visibleContainers)
         XCTAssertNil(data.side.visibleContainers)
         bars.cleanup()
@@ -780,6 +996,28 @@ final class WorkspaceBarActionsTests: XCTestCase {
         XCTAssertEqual(controller.activeStatusBarWorkspaceSummary()?.layout, .niri)
     }
 
+    func testNativeStatusItemRequestsTheFocusedAppOnlyWhenDisplayed() throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        let focused = try addWindow(pid: 700_300, windowId: 701, to: fixture.ws1, fixture: fixture)
+        try select(focused, in: fixture.ws1, fixture: fixture)
+        controller.appInfoCache.evict(pid: focused.id.pid)
+        _ = controller.appInfoCache.info(for: focused.id.pid) { _ in
+            AppInfoCache.AppInfo(name: "Editor", bundleId: nil, icon: nil, activationPolicy: .regular)
+        }
+        let options = controller.settings.statusBar
+        options.showLayout = true
+        options.showAppNames = true
+        XCTAssertNil(controller.activeStatusBarWorkspaceSummary()?.focusedAppName)
+        options.showWorkspaceName = true
+        XCTAssertEqual(controller.activeStatusBarWorkspaceSummary()?.focusedAppName, "Editor")
+        options.showWorkspaceName = false
+        options.pillStyle = true
+        XCTAssertEqual(controller.activeStatusBarWorkspaceSummary()?.focusedAppName, "Editor")
+        options.showAppNames = false
+        XCTAssertNil(controller.activeStatusBarWorkspaceSummary()?.focusedAppName)
+    }
+
     func testLayoutMutationsRefreshTheNativeStatusItem() async throws {
         let fixture = try makeFixture(followsFocus: false)
         let controller = fixture.controller
@@ -815,6 +1053,112 @@ final class WorkspaceBarActionsTests: XCTestCase {
         controller.settings.workspaces.defaultLayoutType = .dwindle
         controller.updateWorkspaceConfig()
         XCTAssertEqual(button.accessibilityValue() as? String, LayoutType.dwindle.localizedDisplayName)
+        await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
+    }
+
+    func testWorkspacePillsRefreshTheNativeStatusItemWithoutTheWorkspaceBar() async throws {
+        let fixture = try makeFixture(followsFocus: false)
+        let controller = fixture.controller
+        let manager = controller.workspaceManager
+        let options = controller.settings.statusBar
+        controller.hotkeysEnabled = false
+        controller.settings.workspaceBar.enabled = false
+        controller.settings.hiddenBar.enabled = false
+        options.pillStyle = true
+        options.showIcon = false
+        let suite = "StatusBarPillTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let statusBar = StatusBarController(
+            settings: controller.settings, controller: controller, hiddenBarController: controller.hiddenBarController,
+            statusItemDefaults: defaults, communityService: CommunityCatalogService()
+        )
+        controller.statusBarController = statusBar
+        defer {
+            statusBar.cleanup()
+            controller.layoutRefreshController.resetState()
+            defaults.removePersistentDomain(forName: suite)
+        }
+        statusBar.setup()
+        let button = try XCTUnwrap(statusBar.statusButton)
+        XCTAssertTrue(controller.statusBarRefreshIsEnabled)
+        XCTAssertTrue(WorldView(controller: controller).barSurfaces().isEmpty)
+        XCTAssertEqual(button.title, "")
+        XCTAssertEqual(button.accessibilityValue() as? String, "Focused workspace 1")
+        let single = try XCTUnwrap(button.image)
+        XCTAssertFalse(single.isTemplate)
+        statusBar.refreshWorkspaces()
+        XCTAssertTrue(button.image === single)
+
+        options.showAllMonitors = true
+        statusBar.refreshWorkspaces()
+        XCTAssertEqual(button.accessibilityValue() as? String, "Focused workspace 1, Workspace 3")
+        XCTAssertGreaterThan(try XCTUnwrap(button.image).size.width, single.size.width)
+
+        XCTAssertTrue(manager.setInteractionMonitor(fixture.sideMonitor.id))
+        XCTAssertEqual(button.accessibilityValue() as? String, "Workspace 1, Focused workspace 3")
+        XCTAssertEqual(controller.commandHandler.setWorkspaceLayout(.dwindle), .executed)
+        XCTAssertEqual(button.accessibilityValue() as? String, "Workspace 1, Focused workspace 3, Dwindle")
+
+        let badged = try XCTUnwrap(button.image)
+        options.showLayout = true
+        statusBar.refreshWorkspaces()
+        XCTAssertTrue(button.image === badged)
+        XCTAssertEqual(button.accessibilityValue() as? String, "Workspace 1, Focused workspace 3, Dwindle")
+        XCTAssertTrue(manager.setInteractionMonitor(fixture.mainMonitor.id))
+        XCTAssertEqual(
+            button.accessibilityValue() as? String,
+            "Focused workspace 1, Workspace 3, Dwindle, " + LayoutType.niri.localizedDisplayName
+        )
+        XCTAssertTrue(manager.setInteractionMonitor(fixture.sideMonitor.id))
+        options.showStateBadges = false
+        statusBar.refreshWorkspaces()
+        XCTAssertEqual(
+            button.accessibilityValue() as? String,
+            "Workspace 1, Focused workspace 3, " + LayoutType.dwindle.localizedDisplayName
+        )
+        options.showStateBadges = true
+        options.showLayout = false
+
+        let pid: pid_t = 55
+        let windowId = 7_005
+        manager.addWindow(
+            AXWindowRef(element: AXUIElementCreateApplication(pid), windowId: windowId),
+            pid: pid, windowId: windowId, to: fixture.ws3, mode: .floating
+        )
+        let reconciler = controller.surfaceReconciler
+        reconciler.reconcileNow()
+        XCTAssertEqual(
+            button.accessibilityValue() as? String,
+            "Workspace 1, Focused workspace 3, Dwindle, Floating window"
+        )
+
+        let token = WindowToken(pid: pid, windowId: windowId)
+        manager.setHiddenState(
+            HiddenState(proportionalPosition: .zero, referenceMonitorId: nil, reason: .layoutTransient(.left)),
+            for: token
+        )
+        XCTAssertEqual(reconciler.pendingReconcileScope, .borderOnly)
+        reconciler.reconcileNow()
+        XCTAssertEqual(button.accessibilityValue() as? String, "Workspace 1, Focused workspace 3, Dwindle")
+
+        manager.setHiddenState(nil, for: token)
+        XCTAssertEqual(reconciler.pendingReconcileScope, .borderOnly)
+        reconciler.reconcileNow()
+        XCTAssertEqual(
+            button.accessibilityValue() as? String,
+            "Workspace 1, Focused workspace 3, Dwindle, Floating window"
+        )
+
+        options.showStateBadges = false
+        statusBar.refreshWorkspaces()
+        XCTAssertEqual(button.accessibilityValue() as? String, "Workspace 1, Focused workspace 3")
+
+        options.pillStyle = false
+        options.showWorkspaceName = true
+        statusBar.refreshWorkspaces()
+        XCTAssertEqual(button.title, " 3")
+        XCTAssertEqual(button.imagePosition, .noImage)
+        XCTAssertEqual(button.accessibilityValue() as? String, "Workspace 3")
         await WindowAdmissionTestSupport.drainLayoutRefreshes(controller)
     }
 
@@ -881,14 +1225,13 @@ final class WorkspaceBarActionsTests: XCTestCase {
         XCTAssertEqual(layouts(), [.some(nil), .some(nil)])
     }
 
-    private func makeFixture(followsFocus: Bool) throws -> Fixture {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("WorkspaceBarActionsTests-\(UUID().uuidString)", isDirectory: true)
+    private func makeFixture(followsFocus: Bool, mainScale: CGFloat = 1) throws -> Fixture {
+        let root = TestTemporaryDirectory.make(prefix: "WorkspaceBarActionsTests")
         let mainMonitor = Monitor(
             id: .init(displayId: 700_000), displayId: 700_000,
             frame: CGRect(x: 0, y: 0, width: 1600, height: 900),
             visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 900),
-            hasNotch: false, name: "Main"
+            hasNotch: false, backingScale: mainScale, name: "Main"
         )
         let sideMonitor = Monitor(
             id: .init(displayId: 700_001), displayId: 700_001,

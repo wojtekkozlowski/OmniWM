@@ -119,7 +119,7 @@ extension NiriContainer {
         target: CGFloat?,
         at time: TimeInterval
     ) -> (span: CGFloat, isComplete: Bool) {
-        animation.noteDisplayTick(time)
+        animation.advanceTick(to: time)
         let lowerEndpoint = min(CGFloat(animation.from), target ?? CGFloat(animation.from))
         let span = max(CGFloat(animation.value(at: time)), lowerEndpoint)
         guard animation.isComplete(at: time) else { return (span, false) }

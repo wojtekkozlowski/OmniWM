@@ -13,6 +13,33 @@ final class ActiveLayoutRoutingTests: XCTestCase {
     private let screenFrame = CGRect(x: 0, y: 0, width: 1600, height: 900)
     private let staleNiriFrame = CGRect(x: 40, y: 60, width: 320, height: 240)
 
+    func testReconcileIncludesAllOccupiedLayoutsAcrossInterleavedAdmissions() throws {
+        let controller = makeController()
+        controller.niriLayoutHandler.enableNiriLayout()
+        controller.dwindleLayoutHandler.enableDwindleLayout()
+        let niri = try XCTUnwrap(controller.niriEngine)
+        let dwindle = try XCTUnwrap(controller.dwindleEngine)
+        let tiles = try makeTransientWorkspace(named: "60", layoutType: .niri, controller: controller)
+        let split = try makeTransientWorkspace(named: "61", layoutType: .dwindle, controller: controller)
+        let empty = try makeTransientWorkspace(named: "62", layoutType: .niri, controller: controller)
+        let first = addManagedWindow(pid: 950, windowId: 1, to: tiles, controller: controller)
+        let full = addManagedWindow(pid: 951, windowId: 2, to: split, controller: controller)
+        let last = addManagedWindow(pid: 950, windowId: 3, to: tiles, controller: controller)
+        controller.workspaceManager.withEngineMutationScope {
+            _ = niri.addWindow(token: first, to: tiles, afterSelection: nil)
+            _ = dwindle.addWindow(token: full, to: split, activeWindowFrame: nil)
+            _ = dwindle.toggleFullscreen(in: split)
+            _ = niri.addWindow(token: last, to: tiles, afterSelection: nil)
+        }
+
+        let layouts = controller.workspaceManager.reconcileSnapshot().layouts
+        let columns = try XCTUnwrap(layouts[tiles])
+        XCTAssertTrue(columns.containsNiriWindow(first))
+        XCTAssertTrue(columns.containsNiriWindow(last))
+        XCTAssertEqual(layouts[split]?.dwindleFullscreenTokens, [full])
+        XCTAssertNil(layouts[empty])
+    }
+
     func testLayoutTopologyProjectsOnlyNiriEngineForNiriWorkspace() throws {
         let controller = makeController()
         controller.niriLayoutHandler.enableNiriLayout()
@@ -95,7 +122,7 @@ final class ActiveLayoutRoutingTests: XCTestCase {
         let topToken = addManagedWindow(pid: 954, windowId: 2, to: workspaceId, controller: controller)
         let entries = controller.workspaceManager.entries(in: workspaceId)
         let topology = LayoutTopology(columns: [
-            LayoutTopology.Column(tiles: [
+            .group([
                 LayoutTopology.Tile(nodeId: NodeId(), token: bottomToken, isFullscreen: false),
                 LayoutTopology.Tile(nodeId: NodeId(), token: topToken, isFullscreen: false)
             ])
@@ -688,8 +715,7 @@ final class ActiveLayoutRoutingTests: XCTestCase {
     }
 
     private func makeController() -> WMController {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("OmniWMActiveLayoutRoutingTests-\(UUID().uuidString)", isDirectory: true)
+        let root = TestTemporaryDirectory.make(prefix: "OmniWMActiveLayoutRoutingTests")
         let settings = SettingsStore(
             persistence: SettingsFilePersistence(
                 directory: root.appendingPathComponent("config", isDirectory: true),

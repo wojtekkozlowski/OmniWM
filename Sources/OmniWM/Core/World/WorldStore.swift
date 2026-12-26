@@ -83,6 +83,7 @@ final class WorldStore {
                 monitors: monitors
             )
             let reducerSnapshot = snapshot()
+            let entryRevision = model.entryRevision
             let plan = StateReducer.reduce(
                 event: normalizedEvent,
                 existingEntry: existingEntry,
@@ -94,10 +95,11 @@ final class WorldStore {
             applyHostedFamilyEvents(familyEvents, monitors: monitors, snapshot: snapshot, plan: &resolvedPlan)
             applyWindowRemovalAfterPlan(event, monitors: monitors)
 
-            var committedSnapshot = resolvedPlan.mutatesRuntimeState || event.mutatesSnapshotAfterPlan || !familyEvents
-                .isEmpty
-                ? snapshot()
-                : reducerSnapshot
+            var committedSnapshot = snapshotAfterPlan(
+                resolvedPlan, for: event, from: reducerSnapshot,
+                windowsUnchanged: familyEvents.isEmpty && model.entryRevision == entryRevision,
+                rebuild: snapshot
+            )
             completeSnapshot(&committedSnapshot)
             let transaction = trace.recordTransaction(
                 event: event,
@@ -328,10 +330,11 @@ final class WorldStore {
     }
 
     private func applyWindowRemovalAfterPlan(_ event: WMEvent, monitors: [Monitor]) {
-        guard case let .windowRemoved(token, _, _) = event else { return }
+        guard case let .windowRemoved(token, workspaceId, source) = event else { return }
         model.removeWindow(key: token)
         spaceTopology.windowSpace.removeValue(forKey: token.windowId)
         reconcileNiriMembership(for: token, keeping: nil, monitors: monitors)
+        if source == .externalTransfer, let workspaceId { dwindleEngine?.removeWindow(token: token, from: workspaceId) }
     }
 }
 

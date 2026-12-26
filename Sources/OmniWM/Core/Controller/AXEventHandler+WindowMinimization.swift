@@ -76,7 +76,7 @@ extension AXEventHandler {
               controller.workspaceManager.setWindowNativeWithdrawn(withdrawn, token: token, source: source)
         else { return false }
         if withdrawn, controller.workspaceManager.hiddenState(for: token) != nil,
-           !focusLossRescans.heldByWindowId.values.contains(where: { $0.appPIDs.contains(token.pid) })
+           !focusLossRescans.held.values.contains(where: { $0.appPIDs.contains(token.pid) })
         {
             requestTargetedFullRescan(for: [token.pid])
         }
@@ -85,6 +85,12 @@ extension AXEventHandler {
             reason: withdrawn ? .windowWithdrawn : .windowReopened,
             requestRefresh: requestRefresh
         )
+        if !withdrawn, let intent = controller.intentLedger.lastIntent(where: { intent in
+            guard intent.phase == .pending, case let .appRevealFocus(payload) = intent.kind else { return false }
+            return payload.token == token && payload.pendingAppPIDs.isEmpty
+        }) {
+            controller.windowActionHandler.completeAppRevealFocus(intentId: intent.id)
+        }
         return true
     }
 

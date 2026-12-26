@@ -16,6 +16,18 @@ extension MouseEventHandler {
             CGVector(dx: cumulativeX, dy: cumulativeY * surfaceAspectRatio)
         }
 
+        var reachedRecognitionThreshold: Bool {
+            TrackpadGestureIntent.reachedRecognitionThreshold(x: cumulativeX, y: cumulativeY)
+        }
+
+        func favorsWorkspaceSwipe(_ axis: WorkspaceSwipeAxis, surfaceAspectRatio: CGFloat) -> Bool {
+            let travel = translation(surfaceAspectRatio: surfaceAspectRatio)
+            let along = abs(axis == .horizontal ? travel.dx : travel.dy)
+            let across = abs(axis == .horizontal ? travel.dy : travel.dx)
+            return along >= TrackpadGestureIntent.workspacePreviewThreshold
+                && along > across * TrackpadGestureIntent.undecidedDirectionAxisRatio
+        }
+
         func traceRecognition(_ mode: TrackpadGestureMode, timestamp: TimeInterval) {
             TrackpadScrollTrace.record(.recognition(
                 mode: mode, x: Double(cumulativeX), y: Double(cumulativeY),
@@ -79,7 +91,8 @@ extension MouseEventHandler {
             return
         }
         processActiveGestureFrame(
-            average: averageTouchPosition, at: snapshot.timestamp, pendingFourth: snapshot.hasPendingFourthContact
+            average: averageTouchPosition, at: snapshot.timestamp, pendingFourth: snapshot.hasPendingFourthContact,
+            lastBelowThreshold: snapshot.lastBelowThreshold
         )
     }
 
@@ -214,7 +227,7 @@ extension MouseEventHandler {
         }
         if let axis = context.workspaceAxis,
            controller?.layoutRefreshController.workspaceSwipe.prepare(
-               monitorId: context.monitorId, timestamp: timestamp
+               monitorId: context.monitorId, timestamp: timestamp, waitForDirection: context.columnScrollCandidate
            ) == true
         {
             tapInputs.gesturePhase = .committed
@@ -274,7 +287,9 @@ extension MouseEventHandler {
         )
     }
 
-    private func processActiveGestureFrame(average: CGPoint, at timestamp: TimeInterval, pendingFourth: Bool) {
+    private func processActiveGestureFrame(
+        average: CGPoint, at timestamp: TimeInterval, pendingFourth: Bool, lastBelowThreshold: CGPoint?
+    ) {
         guard let controller else { return }
         guard let lockedContext = state.lockedGestureContext else {
             assertionFailure("Active gesture missing locked context")
@@ -286,7 +301,7 @@ extension MouseEventHandler {
             return
         }
 
-        let metrics = GestureFrameMetrics(
+        var metrics = GestureFrameMetrics(
             cumulativeX: (average.x - state.gestureStartX) * GestureEventSnapshot.normalizedPositionToGestureUnits,
             cumulativeY: (average.y - state.gestureStartY) * GestureEventSnapshot.normalizedPositionToGestureUnits,
             rawDeltaX: (average.x - state.gestureLastAverageX) * GestureEventSnapshot.normalizedPositionToGestureUnits,
@@ -304,18 +319,26 @@ extension MouseEventHandler {
         }
 
         if tapInputs.gesturePhase == .armed {
-            let distanceSquared = metrics.cumulativeX * metrics.cumulativeX
-                + metrics.cumulativeY * metrics.cumulativeY
-            let threshold = TrackpadGestureIntent.recognitionThreshold
-            guard distanceSquared >= threshold * threshold,
+            guard metrics.reachedRecognitionThreshold,
                   !pendingFourth || !lockedContext.waitsForFourthContact
             else {
+                if lockedContext.columnScrollCandidate, let axis = lockedContext.workspaceAxis,
+                   metrics.favorsWorkspaceSwipe(axis, surfaceAspectRatio: state.gestureSurfaceAspectRatio)
+                {
+                    controller.layoutRefreshController.workspaceSwipe.preparePreview()
+                }
                 rememberGestureSample(average, at: timestamp)
                 return
             }
             guard commitGestureMode(metrics: metrics, lockedContext: lockedContext, timestamp: timestamp) else {
                 if tapInputs.gesturePhase == .armed { rememberGestureSample(average, at: timestamp) }
                 return
+            }
+            if state.activeGestureMode == .columnScroll, let lastBelowThreshold {
+                metrics.rawDeltaX = (average.x - lastBelowThreshold.x) * GestureEventSnapshot
+                    .normalizedPositionToGestureUnits
+                metrics.rawDeltaY = (average.y - lastBelowThreshold.y) * GestureEventSnapshot
+                    .normalizedPositionToGestureUnits
             }
         }
 

@@ -18,6 +18,8 @@ Open **Settings > Styles & Widgets > Bar** to arrange widgets, select a widget f
 ## Clicking the bar
 
 - Click a workspace chip to switch to that workspace.
+- With the OmniWM menu closed, roll the mouse wheel over the **OmniWM** logo or the **Workspaces** strip to switch workspaces on that display. Roll down for the next workspace or up for the previous one. Widgets with their own scroll actions keep them.
+- Right-click a workspace chip and choose **Move All Windows to Workspace** to send its windows to another workspace. Choose the destination under its display name. You can also [move the windows from the CLI](/reference/cli/actions/#workspace-actions).
 - Click an app icon to focus that window directly.
 - When the bar covers the macOS menus, use the **App Menu** widget to open the focused app’s menu. In JetBrains IDEs such as PhpStorm, selecting a heading such as **File** opens the IDE’s native menu.
 - When **Deduplicate App Icons** is enabled, multiple windows from one app share a single grouped icon with a count badge; click a grouped icon to open their window list, while a single-window icon focuses that window directly.
@@ -25,6 +27,8 @@ Open **Settings > Styles & Widgets > Bar** to arrange widgets, select a widget f
 - Non-empty [scratchpad](/features/scratchpads/) slots appear as pills; clicking a pill toggles that scratchpad.
 
 In **Settings > Styles & Widgets > Bar**, select **Workspaces** and turn on **Show Niri column groups**. The bundled Workspaces widget outlines icons that share a stacked or tabbed Niri column and marks the visible tab. Each group member has its own icon, so you can click it to focus that exact window. **Deduplicate App Icons** still applies to windows outside the column groups. The option is off by default.
+
+To save space, turn on **Hide icons on inactive workspaces** in the same widget. Every workspace except the one showing on that display shrinks to its label and keeps its click, menu and drop actions. A label appears even when **Show Labels** is off. App badges are hidden with the icons. A style that draws workspaces with its own widget may not use this option. It is off by default.
 
 ## System Stats
 
@@ -108,6 +112,8 @@ return {
 ```
 
 The bar appears when the pointer touches the edge along its span, not anywhere along the display edge. Once visible, it stays up while the pointer moves along that edge on the same display. It hides when the pointer moves inward beyond the bar's thickness (height for horizontal bars, width for side bars) and interactions end. Menus, popups, previews, renaming, and sheets retain their display's bar; dragging can retain visible bars across displays.
+
+When **Mouse Warp** routes the same edge to another display, pause over the bar to reveal it. Keep pushing toward the other display to cross. You can also cross through the gap between split panels.
 
 The reveal edge follows the bar's placement and offsets. With no vertical offset, top bars reveal at the screen edge; below-menu-bar placement retains the path across the menu bar to the bar itself. There is no extra activation or retention padding and no animation.
 

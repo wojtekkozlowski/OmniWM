@@ -13,7 +13,7 @@ extension AXEventHandler {
         let admissionHints: ManagedWindowAdmissionHints
         let appFullscreen: Bool
         var isMinimized: Bool?
-        let replacementMetadata: ManagedReplacementMetadata
+        var replacementMetadata: ManagedReplacementMetadata
         let structuralReplacementMatch: StructuralReplacementMatch?
         var observedFrame: CGRect?
         var scratchpadAdmission: ScratchpadAdmission?
@@ -48,6 +48,7 @@ extension AXEventHandler {
         let token: WindowToken
         let replacementMetadata: ManagedReplacementMetadata
         var evidence: WindowDestroyEvidence
+        var destroyedAXWindow: AXWindowRef?
 
         var bundleId: String? {
             replacementMetadata.bundleId

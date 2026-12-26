@@ -20,27 +20,24 @@ final class IntentLedger {
     private(set) var lastConfirmedManagedFocus: (token: WindowToken, origin: ManagedFocusOrigin)?
     private var nextIntentId: IntentID = 1
     private var intentIssuanceGeneration: UInt64 = 0
+    private(set) var focusIssuanceGeneration: UInt64 = 0
     private var deferredRetryRaise: WorkerRaise?
 
-    private struct WorkerRaise {
-        let request: ManagedFocusRequest
-        var job: RunLoopJob?
-        var required: Bool
-        let checksNiriLandingCoverage: Bool
-    }
-
-    func enableDeferredRetryRaise(for request: ManagedFocusRequest, required: Bool = false, landing: Bool = false) {
+    func enableDeferredRetryRaise(for request: ManagedFocusRequest, required: Bool = false) {
         cancelDeferredRetryRaise()
         guard activeManagedRequest(requestId: request.requestId) == request else { return }
-        deferredRetryRaise = WorkerRaise(request: request, required: required, checksNiriLandingCoverage: landing)
+        deferredRetryRaise = WorkerRaise(request: request, required: required)
     }
 
-    func defersRetryRaise(for request: ManagedFocusRequest, requiringLandingCoverage: Bool = false) -> Bool {
-        guard !requiringLandingCoverage || deferredRetryRaise?.checksNiriLandingCoverage == true,
-              let pending = deferredRetryRaise?.request else { return false }
-        return pending.requestId == request.requestId
-            && pending.token == request.token
-            && pending.workspaceId == request.workspaceId
+    func beginStructuralRaise(for token: WindowToken, in workspaceId: WorkspaceDescriptor.ID) -> RunLoopJob? {
+        guard deferredRetryRaise == nil, activeManagedRequest == nil else { return nil }
+        let job = RunLoopJob()
+        deferredRetryRaise = WorkerRaise(token: token, workspaceId: workspaceId, job: job)
+        return job
+    }
+
+    func defersRetryRaise(for request: ManagedFocusRequest) -> Bool {
+        deferredRetryRaise?.matches(request) == true
     }
 
     func beginDeferredRetryRaise(for request: ManagedFocusRequest) -> RunLoopJob? {
@@ -55,7 +52,8 @@ final class IntentLedger {
 
     func completeDeferredRetryRaise(job: RunLoopJob) -> ManagedFocusRequest? {
         guard let pending = deferredRetryRaise, pending.job === job else { return nil }
-        guard let request = activeManagedRequest(requestId: pending.request.requestId),
+        guard let requestId = pending.requestId,
+              let request = activeManagedRequest(requestId: requestId),
               defersRetryRaise(for: request), request.phase == .awaitingConfirmation
         else {
             deferredRetryRaise = nil
@@ -68,17 +66,16 @@ final class IntentLedger {
 
     func cancelConfirmedWorkerRaise(unlessFocused token: WindowToken?) {
         guard let pending = deferredRetryRaise, pending.required,
-              pending.request.token != token,
-              activeManagedRequest(requestId: pending.request.requestId) == nil
-        else { return }
+              pending.token != token else { return }
+        if let id = pending.requestId, activeManagedRequest(requestId: id) != nil { return }
         cancelDeferredRetryRaise()
     }
 
     private func cancelDeferredRetryRaise(rearmingRequest: Bool = false) {
         if rearmingRequest, let pending = deferredRetryRaise, pending.job != nil,
-           activeManagedRequest(requestId: pending.request.requestId) != nil
+           let id = pending.requestId, activeManagedRequest(requestId: id) != nil
         {
-            deadlineWheel?.schedule(intentId: pending.request.requestId, after: Self.activationSettleDeadline)
+            deadlineWheel?.schedule(intentId: id, after: Self.activationSettleDeadline)
         }
         deferredRetryRaise?.job?.cancel()
         deferredRetryRaise = nil
@@ -227,7 +224,7 @@ final class IntentLedger {
     }
 
     func rekey(from oldToken: WindowToken, to newToken: WindowToken) {
-        if deferredRetryRaise?.request.token == oldToken {
+        if deferredRetryRaise?.token == oldToken {
             cancelDeferredRetryRaise(rearmingRequest: true)
         }
         for index in entries.indices {
@@ -247,18 +244,17 @@ final class IntentLedger {
     func reset() {
         cancelDeferredRetryRaise()
         intentIssuanceGeneration &+= 1
+        focusIssuanceGeneration &+= 1
         entries.removeAll(keepingCapacity: false)
         lastConfirmedManagedFocus = nil
     }
 
-    private func append(
-        kind: IntentKind,
-        origin: ManagedFocusOrigin
-    ) -> Intent {
+    private func append(kind: IntentKind, origin: ManagedFocusOrigin, isFocusRestoration: Bool = false) -> Intent {
         let intent = Intent(
             id: nextIntentId,
             kind: kind,
             origin: origin,
+            isFocusRestoration: isFocusRestoration,
             issuedAtSeq: seqProvider()
         )
         nextIntentId += 1
@@ -275,7 +271,7 @@ final class IntentLedger {
         reason: AppVisibilityTrace.Reason? = nil
     ) -> Intent? {
         guard let index = openIndex(where: { $0.id == id }) else { return nil }
-        if deferredRetryRaise?.request.requestId == id,
+        if deferredRetryRaise?.requestId == id,
            phase != .confirmed || deferredRetryRaise?.required != true
         {
             cancelDeferredRetryRaise()
@@ -307,8 +303,10 @@ extension IntentLedger {
     func beginManagedRequest(
         token: WindowToken,
         workspaceId: WorkspaceDescriptor.ID,
-        origin: ManagedFocusOrigin = .keyboardOrProgrammatic
+        origin: ManagedFocusOrigin = .keyboardOrProgrammatic,
+        isFocusRestoration: Bool = false
     ) -> ManagedFocusRequest {
+        focusIssuanceGeneration &+= 1
         if let index = openIndex(where: {
             guard case let .focusWindow(currentToken, currentWorkspaceId, _) = $0.kind else {
                 return false
@@ -318,6 +316,7 @@ extension IntentLedger {
             cancelDeferredRetryRaise(rearmingRequest: true)
             intentIssuanceGeneration &+= 1
             entries[index].origin = entries[index].origin.merged(with: origin)
+            entries[index].isFocusRestoration = isFocusRestoration
             if !entries[index].origin.allowsSameAppHandoff,
                case .focusWindow(token, workspaceId, .awaitingSameAppActivation) = entries[index].kind
             {
@@ -339,7 +338,8 @@ extension IntentLedger {
 
         let intent = append(
             kind: .focusWindow(token: token, workspaceId: workspaceId),
-            origin: origin
+            origin: origin,
+            isFocusRestoration: isFocusRestoration
         )
         deadlineWheel?.schedule(intentId: intent.id, after: Self.activationSettleDeadline)
         return intent.asManagedFocusRequest!
@@ -357,7 +357,7 @@ extension IntentLedger {
         else {
             return nil
         }
-        if deferredRetryRaise?.request.requestId == requestId {
+        if deferredRetryRaise?.requestId == requestId {
             cancelDeferredRetryRaise(rearmingRequest: true)
         }
         entries[index].kind = .focusWindow(
@@ -487,7 +487,7 @@ extension IntentLedger {
     }
 
     func discardPendingFocus(_ token: WindowToken) {
-        if deferredRetryRaise?.request.token == token {
+        if deferredRetryRaise?.token == token {
             cancelDeferredRetryRaise()
         }
         if lastConfirmedManagedFocus?.token == token {

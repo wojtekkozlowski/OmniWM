@@ -34,9 +34,36 @@ struct StatusItemTarget: Equatable, Hashable, Sendable {
         displays: [CGRect]
     ) -> ResolvedMenuBarItem? {
         let shown = Self.shown(items.filter { $0.key.bundleID == bundleID }, on: display, displays: displays)
-        guard let identifier else { return shown.indices.contains(ordinal) ? shown[ordinal] : nil }
-        let matches = shown.filter { $0.semanticIdentity?.identifier == identifier }
-        return matches.count == 1 ? matches[0] : nil
+        guard let index = index(inShown: shown) else { return nil }
+        return shown[index]
+    }
+
+    func index(inShown shown: [ResolvedMenuBarItem]) -> Int? {
+        guard let identifier else { return shown.indices.contains(ordinal) ? ordinal : nil }
+        var match: Int?
+        for index in shown.indices where shown[index].semanticIdentity?.identifier == identifier {
+            guard match == nil else { return nil }
+            match = index
+        }
+        return match
+    }
+
+    func nativeItem(in items: [ResolvedMenuBarItem], on display: CGRect) -> ResolvedMenuBarItem? {
+        var remaining = ordinal
+        var match: Int?
+        for index in items.indices where items[index].key.bundleID == bundleID
+            && display.contains(items[index].bounds.center)
+        {
+            if let identifier {
+                guard items[index].semanticIdentity?.identifier == identifier else { continue }
+                guard match == nil else { return nil }
+                match = index
+            } else {
+                if remaining == 0 { return items[index] }
+                remaining -= 1
+            }
+        }
+        return match.map { items[$0] }
     }
 
     static func shown(

@@ -146,6 +146,7 @@ final class EventIntake {
     nonisolated let scriptApplicationRegistration = Atomic<UInt64>(0)
     private weak var sink: EventIntakeSink?
     private(set) var isDeliveringEvents = false
+    private var alternateSink: (@MainActor (StampedIntakeEvent) -> Void)?
 
     nonisolated var lastSeq: UInt64 {
         buffer.withLock { $0.nextSeq - 1 }
@@ -189,9 +190,15 @@ final class EventIntake {
     }
 
     func open(sink: EventIntakeSink) {
+        alternateSink = nil
         self.sink = sink
         buffer.withLock { $0.isOpen = true }
         activeIntake.withLock { $0 = self }
+    }
+
+    func routeOpenIntake(to handler: @escaping @MainActor (StampedIntakeEvent) -> Void) {
+        alternateSink = handler
+        sink = nil
     }
 
     func close() {
@@ -214,6 +221,7 @@ final class EventIntake {
             return dropped
         }
         sink = nil
+        alternateSink = nil
         completeDroppedCommands(dropped)
     }
 
@@ -276,7 +284,8 @@ final class EventIntake {
             state.hasPendingLeftMouseButtonEvent = true
             state.closeMouseCoalescingWindows()
 
-        case .mouseDragged(button: .left, _):
+        case .mouseDragged(button: .left, _),
+             .modifierMouseMove(_, released: false):
             state.closeMouseCoalescingWindows(keeping: \.openLeftDraggedSeq)
             if updatePendingEvent(seq: state.openLeftDraggedSeq, in: &state, to: event) { return }
             state.openLeftDraggedSeq = state.nextSeq
@@ -327,9 +336,11 @@ final class EventIntake {
                 switch stamped.event {
                 case .leftMouseDown,
                      .leftMouseUp,
+                     .modifierMouseMove(_, released: true),
                      .modifierMouseResizeReleased:
                     return includingButtons
                 case .mouseDragged,
+                     .modifierMouseMove(_, released: false),
                      .modifierMouseResizeDragged,
                      .mouseMoved,
                      .mouseScroll:
@@ -350,7 +361,9 @@ final class EventIntake {
             return false
         }
     }
+}
 
+extension EventIntake {
     private nonisolated func scheduleDrain() {
         let mainRunLoop = CFRunLoopGetMain()
         CFRunLoopPerformBlock(mainRunLoop, CFRunLoopMode.commonModes.rawValue) {
@@ -379,14 +392,22 @@ final class EventIntake {
             events.removeAll(keepingCapacity: true)
             recycleDrainedEvents(events)
         }
-        guard let sink else { return }
+        guard let sink else { return deliverToAlternateSink(events) }
+        deliver(events, to: sink.handleIntakeEvent)
+    }
+
+    @inline(never)
+    private func deliverToAlternateSink(_ events: [StampedIntakeEvent]) {
+        if let alternateSink { deliver(events, to: alternateSink) }
+    }
+
+    @inline(__always)
+    private func deliver(_ events: [StampedIntakeEvent], to receive: (StampedIntakeEvent) -> Void) {
         let wasDeliveringEvents = isDeliveringEvents
         isDeliveringEvents = true
         defer { isDeliveringEvents = wasDeliveringEvents }
         for stamped in events {
-            EventIntakeTrace.measure(stamped) {
-                sink.handleIntakeEvent(stamped)
-            }
+            EventIntakeTrace.measure(stamped) { receive(stamped) }
         }
     }
 
@@ -398,9 +419,7 @@ final class EventIntake {
             state.spareOrderedEvents = events
         }
     }
-}
 
-extension EventIntake {
     nonisolated func recordPendingLeftMouseDragTarget(
         at location: CGPoint, windowId: Int?, timestamp: CGEventTimestamp, hasActivePress: Bool = false
     ) -> Bool {

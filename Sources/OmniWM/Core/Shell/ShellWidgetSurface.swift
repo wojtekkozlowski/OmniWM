@@ -27,6 +27,7 @@ final class ShellWidgetSurface {
     var onTooltip: (@MainActor (ShellTooltipEvent?) -> Void)?
     var onMove: (@MainActor () -> Void)?
     var onScroll: (@MainActor () -> Void)?
+    var onWorkspaceScroll: (@MainActor (CGFloat, Bool) -> Bool)?
     var onVisibleBoundsChange: (@MainActor () -> Void)?
     var onFocusChange: (@MainActor (Bool) -> Void)?
     var onUnhandledEscape: (() -> Void)?
@@ -76,6 +77,7 @@ final class ShellWidgetSurface {
     var symbolImages: [SymbolKey: CGImage] = [:]
     var iconImages: [IconKey: CGImage] = [:]
     var pointer: CGPoint?
+    var restingPointer: CGPoint?
     private(set) var visibleBounds: CGRect?
     var followedTarget: String? {
         didSet {
@@ -96,6 +98,7 @@ final class ShellWidgetSurface {
     var declaredKeys: Set<String> = []
     var tooltipTarget = ElementHandle.none
     var tooltipTimer: DispatchWorkItem?
+    var shownTooltip: (help: UInt32, location: CGPoint)?
     var previewed = ElementHandle.none
     var previewFrame: CGRect?
     var pressed = ElementHandle.none
@@ -240,6 +243,14 @@ extension ShellWidgetSurface {
         layout.naturalSize
     }
 
+    func placeBarContent() {
+        guard view.isResizingBar, view.bounds.size == size, scene.container.position != view.barOffset else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scene.container.position = view.barOffset
+        CATransaction.commit()
+    }
+
     func setVisibleBounds(_ bounds: CGRect?) {
         guard bounds != visibleBounds else { return }
         visibleBounds = bounds
@@ -267,9 +278,15 @@ extension ShellWidgetSurface {
     ) -> Bool {
         let followerExits = followerExitBindings()
         let scrollLimit = rootScroll?.limit
+        let priorSize = view.barAnchor == nil ? CGSize.zero : size
         guard layout.apply(output, text: text, visibleBounds: visibleBounds) else {
             acknowledgeGesture(through: gestureAcknowledgement)
             return false
+        }
+        if let alignment = view.barAnchor, size != priorSize, animates, motionPolicy.animationsEnabled,
+           layout.core.contains(layout.core.rootHandle), layout.core.content(of: layout.core.rootHandle).motion != 0
+        {
+            view.resizeBar(from: priorSize, to: size, alignment: alignment)
         }
         let anchored = anchor.flatMap(keep)
         if self.text !== text { keyDeclaration = 0
@@ -298,6 +315,7 @@ extension ShellWidgetSurface {
         if let anchored { commands.append(anchored) }
         reconcileResourceDrop()
         updateHover(into: &commands, reapply: true)
+        if tooltipTarget.slot >= 0 { refreshTooltip(text: text) }
         let receipt = finishManipulationLayout(through: gestureAcknowledgement, commands: &commands)
         appendFollow(into: &commands)
         appendGestureAcknowledgement(gestureAcknowledgement, into: &commands)
@@ -414,8 +432,7 @@ extension ShellWidgetSurface {
         if !isVisible {
             onResourceDropInvalidated?()
             cancelResourceDrop()
-            pointer = nil
-            updatePreview()
+            clearPointerOnHide()
             cancelInput()
             finishSettle()
             finishReveals()

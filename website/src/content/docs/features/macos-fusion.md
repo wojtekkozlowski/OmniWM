@@ -61,7 +61,7 @@ A **stack** is a column with several windows, one above another.
 - **Not enough room:** if the windows can't all be as short as the stack needs, because an app won't let its window get that short, OmniWM takes the stacking back and shows a message over the window that went back. The same happens when a keyboard move or a resize leaves a stack without room. Taking windows out of a stack is never undone.
 - **Moving a whole stack:** a stack can't be dragged as a whole. Move its windows one at a time, or make the column tabbed first and drag it by its title bar.
 
-In a **tabbed column**, drag the title bar to move the column with all its tabs, drag an entry in the tab rail to pull that tab out, and rest a window over the column's middle third to add it as a tab: a blank entry appears right after the active tab, and letting go adds the window there. With **Tab Rails** set to **Hidden**, the window still joins as a tab, but no blank entry shows. Pulling a tab out needs the rail, so it isn't available while **Tab Rails** is set to **Hidden**.
+In a **tabbed column**, drag the title bar to move the column with all its tabs, drag an entry in the tab rail, or a tab in the top bar, to pull that tab out, and rest a window over the column's middle third to add it as a tab: a blank entry appears right after the active tab, and letting go adds the window there. With **Tab Rails** set to **Hidden**, the window still joins as a tab, but no blank entry shows. Pulling a tab out needs the rail, so it isn't available while **Tab Rails** is set to **Hidden**.
 
 ![Moving a tabbed column, pulling one tab out of its rail, and adding a window as a new tab.](../../../assets/macos-fusion/tabbed-columns.svg)
 
@@ -79,7 +79,7 @@ Dragging an edge or corner resizes a Niri tile in either orientation. The double
 
 - With **Center Focused Column** set to **Always**, a left or right edge double-click widens the column by the same amount and keeps it centred, so it doesn't reach the screen edge.
 - A title-bar double-click puts the column back at its earlier width and place. If you resize it while it's at full width, the next double-click goes to full width again.
-- Double-clicks on buttons, text fields and tabs in a title bar still go to the app.
+- Double-clicks on buttons, including a tab’s close button, and text fields in a title bar still go to the app.
 - **Cycle Size Forward** (`Option + .`) and **Cycle Size Backward** (`Option + ,`) step through the preset widths around the column's centre. The cycle starts from the window's width: if that is visually a preset, the first step goes to the next one. A full cycle from a preset brings the window back to the width and place it started at.
 
 **Cycle Size** and **Cycle Window Primary Span** can skip horizontal presets that resolve to the current width because of a window's minimum size. If no preset gives a distinct width, the cycle advances to its usual next stop.

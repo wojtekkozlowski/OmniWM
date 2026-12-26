@@ -21,15 +21,16 @@ final class AppAXContext {
     let pid: pid_t
     let nsApp: NSRunningApplication
 
-    private let axApp: ThreadGuardedValue<AXUIElement>
+    let axApp: ThreadGuardedValue<AppAXEnhancedUISession>
     private let windows: ThreadGuardedValue<[Int: AXUIElement]>
     private var thread: Thread?
     var axThread: Thread? {
         thread
     }
 
+    let enhancedUIRestore: AppAXEnhancedUIRestore
     let frameDelivery = AppAXFrameDelivery()
-    private var retryRaiseQueue: DispatchQueue?
+    private(set) var retryRaiseQueue: DispatchQueue?
     private var pendingRetryRaise: PendingRetryRaise?
     private let retryRaiseBinding = AppAXRetryRaiseBinding()
     private let windowBindingEpoch = LockedGenerationEpoch()
@@ -55,7 +56,8 @@ final class AppAXContext {
     init(
         _ nsApp: NSRunningApplication,
         pid: pid_t,
-        _ axApp: ThreadGuardedValue<AXUIElement>,
+        _ axApp: ThreadGuardedValue<AppAXEnhancedUISession>,
+        enhancedUIRestore: AppAXEnhancedUIRestore,
         _ windows: ThreadGuardedValue<[Int: AXUIElement]>,
         _ observer: ThreadGuardedValue<AXObserver?>,
         _ focusedWindowObserver: ThreadGuardedValue<AXObserver?>,
@@ -69,6 +71,7 @@ final class AppAXContext {
         self.nsApp = nsApp
         self.pid = pid
         self.axApp = axApp
+        self.enhancedUIRestore = enhancedUIRestore
         self.windows = windows
         axObserver = observer
         self.focusedWindowObserver = focusedWindowObserver
@@ -151,6 +154,13 @@ final class AppAXContext {
         pending.completion()
     }
 
+    func cancelExternalWindowWork(_ windowId: Int) {
+        cancelRetryRaise(for: windowId)
+        frameDelivery.cancelFrameJob(for: windowId)
+        frameDelivery.cancelParkFrameJob(for: windowId)
+        frameDelivery.invalidateClosingFrame(for: windowId)
+    }
+
     private func cancelRetryRaise(for windowId: Int? = nil) {
         guard let pending = pendingRetryRaise,
               windowId == nil || pending.window.windowId == windowId
@@ -209,24 +219,9 @@ final class AppAXContext {
         frameDelivery.setWindowNativeSuppressed(suppressed, for: windowId)
     }
 
-    func makeFrameDrainExecution(drainId: UInt64, lane: AppAXFrameLane) -> AppAXFrameDrainExecution {
-        AppAXFrameDrainExecution(
-            writer: frameDelivery.writer(
-                trace: .init(
-                    context: writeMetricsToken,
-                    bundleId: AXWriteLatencyTrace.shared.isActive ? nsApp.bundleIdentifier : nil,
-                    lane: lane,
-                    drainId: drainId
-                )
-            ),
-            axApp: axApp
-        )
-    }
-
     func prepareForStopRestoration() {
         cancelRetryRaise()
         frameDelivery.shutdown()
-        restoreHeldEnhancedUI()
     }
 
     func destroy() {
@@ -253,7 +248,6 @@ final class AppAXContext {
         LockedEnhancedUIStateMap.shared.invalidate(pid)
 
         frameDelivery.shutdown()
-        restoreHeldEnhancedUI()
 
         nonisolated(unsafe) let appThread = thread
         let shutdown = AppAXContextShutdown(
@@ -274,12 +268,6 @@ final class AppAXContext {
 }
 
 extension AppAXContext {
-    private func restoreHeldEnhancedUI() {
-        nonisolated(unsafe) let appThread = thread
-        let hold = frameDelivery.enhancedUIHold
-        appThread?.runInLoopAsync { _ in hold.restoreNow() }
-    }
-
     func setWindowTitleNotifications(_ enabled: Bool) {
         nonisolated(unsafe) let appThread = thread
         appThread?.runInLoopAsync { [axApp, focusedWindowObserver] _ in

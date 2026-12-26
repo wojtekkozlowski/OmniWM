@@ -3,14 +3,27 @@
 
 import Foundation
 
+private struct WindowInvariantState {
+    let workspaceId: WorkspaceDescriptor.ID
+    let lifecyclePhase: WindowLifecyclePhase
+}
+
+private typealias WindowInvariantIndex = [WindowToken: WindowInvariantState]
+
 enum InvariantChecks {
     static func validate(snapshot: ReconcileSnapshot) -> [ReconcileInvariantViolation] {
         var violations: [ReconcileInvariantViolation] = []
-        var windowByToken: [WindowToken: ReconcileWindowSnapshot] = [:]
+        var windowByToken: WindowInvariantIndex = [:]
         windowByToken.reserveCapacity(snapshot.windows.count)
         var duplicateTokens: Set<WindowToken> = []
-        for window in snapshot.windows where windowByToken.updateValue(window, forKey: window.token) != nil {
-            duplicateTokens.insert(window.token)
+        for window in snapshot.windows {
+            let state = WindowInvariantState(
+                workspaceId: window.workspaceId,
+                lifecyclePhase: window.lifecyclePhase
+            )
+            if windowByToken.updateValue(state, forKey: window.token) != nil {
+                duplicateTokens.insert(window.token)
+            }
         }
 
         for token in duplicateTokens {
@@ -37,12 +50,16 @@ enum InvariantChecks {
 
     private static func validateLayouts(
         snapshot: ReconcileSnapshot,
-        windowByToken: [WindowToken: ReconcileWindowSnapshot],
+        windowByToken: WindowInvariantIndex,
         violations: inout [ReconcileInvariantViolation]
     ) {
         for (workspaceId, layout) in snapshot.layouts {
-            for column in layout.columns {
-                for tile in column.tiles {
+            var unresolvedSelection = snapshot.viewports[workspaceId]?.selectedNodeId
+            let columns = layout.columns
+            for i in columns.indices {
+                for j in columns[i].indices {
+                    let tile = columns[i][j]
+                    if tile.nodeId == unresolvedSelection { unresolvedSelection = nil }
                     guard let window = windowByToken[tile.token] else {
                         violations.append(
                             .init(
@@ -63,10 +80,7 @@ enum InvariantChecks {
                 }
             }
 
-            if let selectedNodeId = snapshot.viewports[workspaceId]?.selectedNodeId,
-               layout.hasColumns,
-               layout.token(for: selectedNodeId) == nil
-            {
+            if let selectedNodeId = unresolvedSelection, !columns.isEmpty {
                 violations.append(
                     .init(
                         code: "selection_unresolved",
@@ -80,7 +94,7 @@ enum InvariantChecks {
 
 extension FocusSessionSnapshot {
     fileprivate func appendInvariantViolations(
-        windowByToken: [WindowToken: ReconcileWindowSnapshot],
+        windowByToken: WindowInvariantIndex,
         to violations: inout [ReconcileInvariantViolation]
     ) {
         validateManagedSelection(windowByToken: windowByToken, violations: &violations)
@@ -90,7 +104,7 @@ extension FocusSessionSnapshot {
     }
 
     private func validateManagedSelection(
-        windowByToken: [WindowToken: ReconcileWindowSnapshot],
+        windowByToken: WindowInvariantIndex,
         violations: inout [ReconcileInvariantViolation]
     ) {
         if let focusedToken = selectedManagedToken,
@@ -137,7 +151,7 @@ extension FocusSessionSnapshot {
     }
 
     private func validateExternalParent(
-        windowByToken: [WindowToken: ReconcileWindowSnapshot],
+        windowByToken: WindowInvariantIndex,
         violations: inout [ReconcileInvariantViolation]
     ) {
         if case let .external(identity) = nativeFocusOwner,
@@ -180,7 +194,7 @@ extension FocusSessionSnapshot {
     }
 
     private func validatePendingFocusReferences(
-        windowByToken: [WindowToken: ReconcileWindowSnapshot],
+        windowByToken: WindowInvariantIndex,
         violations: inout [ReconcileInvariantViolation]
     ) {
         if let pendingToken = pendingManagedFocus.token,
