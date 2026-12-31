@@ -228,6 +228,7 @@ final class NiriStationarySwapTests: XCTestCase {
         let full = original[0][keyPath: span]
         let stacked = (full - Self.innerGap) / CGFloat(windows.count)
         XCTAssertEqual(try performTransfer(.move, in: fixture, next: next), .executed)
+        XCTAssertTrue(fixture.engine.hasAnySizeAnimationRunning(in: fixture.workspace), detail)
         let consume = try XCTUnwrap(windows[0].transferResize?.timing)
         let responseTime = 1 / sqrt(fixture.engine.windowMovementAnimationConfig.stiffness)
         if !interruptAtStart {

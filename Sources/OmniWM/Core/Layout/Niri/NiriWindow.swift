@@ -335,6 +335,10 @@ final class NiriWindow: NiriNode {
         moveXAnimation != nil || moveYAnimation != nil || sizeAnimations != nil || transferResize != nil
     }
 
+    var hasSizeAnimationRunning: Bool {
+        sizeAnimations != nil || transferResize != nil
+    }
+
     var hasAnyAnimationRunning: Bool {
         hasMoveAnimationsRunning
     }

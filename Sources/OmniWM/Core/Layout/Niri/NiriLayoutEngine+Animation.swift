@@ -193,6 +193,7 @@ extension NiriLayoutEngine {
     func hasAnySizeAnimationRunning(in workspaceId: WorkspaceDescriptor.ID) -> Bool {
         guard let root = root(for: workspaceId) else { return false }
         return root.columns.contains { $0.hasWidthAnimationRunning }
+            || root.allWindows.contains { $0.hasSizeAnimationRunning }
     }
 
     func hasAnyColumnAnimationsRunning(in workspaceId: WorkspaceDescriptor.ID) -> Bool {

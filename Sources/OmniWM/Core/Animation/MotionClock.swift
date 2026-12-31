@@ -32,9 +32,13 @@ struct MotionClock {
         latestTickTime = max(latestTickTime, time)
     }
 
+    // A motion already under way pauses where it is. Rewinding it would replay the motion, and
+    // whatever asked for the hold could then ask again on every replay.
     mutating func holdStart(until time: TimeInterval) {
         guard time.isFinite else { return }
-        startTime = max(startTime, time)
+        let progress = max(0, latestTickTime - startTime)
+        startTime = max(startTime, time - progress)
+        latestTickTime = max(latestTickTime, time)
     }
 
     // Without a tick the display link isn't running, so the clock resumes rather than leaving

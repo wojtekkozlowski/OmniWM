@@ -50,4 +50,33 @@ final class MotionClockTests: XCTestCase {
         XCTAssertLessThan(column.renderOffset(at: 10.25).x, 100)
         XCTAssertFalse(column.tickMoveAnimation(at: 10.2 + timing.duration + 0.001))
     }
+
+    func testAHoldPausesARunningMotionWhereItIs() {
+        let spring = SpringAnimation(from: 1, to: 0, startTime: 10, config: config, awaitsFirstTick: true)
+        let unheld = SpringAnimation(from: 1, to: 0, startTime: 10, config: config, awaitsFirstTick: true)
+        for time in [10, 10.1] {
+            spring.advanceTick(to: time)
+            unheld.advanceTick(to: time)
+        }
+        let paused = spring.value(at: 10.1)
+        XCTAssertLessThan(paused, 1)
+
+        spring.holdStart(until: 10.15)
+
+        XCTAssertEqual(spring.value(at: 10.12), paused, accuracy: 1e-9)
+        XCTAssertEqual(spring.value(at: 10.15), paused, accuracy: 1e-9)
+        XCTAssertEqual(spring.value(at: 10.2), unheld.value(at: 10.15), accuracy: 1e-9)
+    }
+
+    func testRepeatedHoldsNearTheEndLetAMotionFinish() {
+        let spring = SpringAnimation(from: 1, to: 0, startTime: 10, config: config, awaitsFirstTick: true)
+        spring.advanceTick(to: 10)
+        var time = 10 + spring.duration * 0.9
+        for _ in 0 ..< 20 where !spring.isComplete(at: time) {
+            spring.advanceTick(to: time)
+            spring.holdStart(until: time + 0.016)
+            time += 0.05
+        }
+        XCTAssertTrue(spring.isComplete(at: time))
+    }
 }
